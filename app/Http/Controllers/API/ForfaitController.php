@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\ForfaitResource;
 use App\Models\Forfait;
 use App\Models\Produit;
 use Illuminate\Http\Request;
@@ -11,7 +12,12 @@ class ForfaitController extends Controller
 {
     public function index()
     {
-        return Forfait::with('event')->paginate(20);
+        $page = Forfait::with('event')->paginate(20);
+
+        // Transform in-place : conserve la forme paginator native + relation event.
+        $page->getCollection()->transform(fn (Forfait $forfait) => new ForfaitResource($forfait));
+
+        return $page;
     }
 
     public function store(Request $request)
@@ -20,7 +26,7 @@ class ForfaitController extends Controller
         // dd('store-called', $request->all());
 
         $data = $request->validate([
-            'event_id' => 'required|exists:produits,id',
+            'event_id' => ['required', existsInTenant('produits')],
             'type' => 'required|in:solo,couple,famille',
             'nom' => 'required|string|max:150',
             'prix' => 'nullable|numeric|min:0',
@@ -52,18 +58,20 @@ class ForfaitController extends Controller
 
     $forfait = Forfait::create($data);
 
-    return response()->json($forfait->load('event'), 201);
+    return (new ForfaitResource($forfait->load('event')))
+        ->response()
+        ->setStatusCode(201);
     }
 
     public function show(Forfait $forfait)
     {
-        return $forfait->load('event');
+        return new ForfaitResource($forfait->load('event'));
     }
 
     public function update(Request $request, Forfait $forfait)
 {
     $data = $request->validate([
-        'event_id' => 'sometimes|exists:produits,id',
+        'event_id' => ['sometimes', existsInTenant('produits')],
         'type' => 'sometimes|in:solo,couple,famille',
         'nom' => 'sometimes|string|max:150',
         'prix' => 'sometimes|nullable|numeric|min:0',
@@ -112,7 +120,7 @@ class ForfaitController extends Controller
 
     $forfait->update($data);
 
-    return response()->json($forfait->fresh()->load('event'));
+    return new ForfaitResource($forfait->fresh()->load('event'));
 }
 
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreUserRequest;
 use App\Http\Requests\UpdateUserRequest;
+use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
@@ -16,7 +17,13 @@ class UserController extends Controller
     {
         $perPage = (int) $request->get('per_page', 20);
 
+        // ── Multi-tenancy : limiter à l'agence courante (sauf super_admin) ───
+        // Le modèle User n'a pas le trait BelongsToAgency pour pouvoir authentifier
+        // sans contexte tenant. On scope donc manuellement ici.
         $q = User::query()->orderByDesc('id');
+        if (! is_super_admin()) {
+            $q->where('agency_id', tenant_id());
+        }
 
         // Rôle : accepte un seul role OU un tableau roles[]
         if ($request->filled('role')) {
@@ -55,7 +62,14 @@ class UserController extends Controller
             });
         }
 
-        return response()->json($q->paginate($perPage));
+        $page = $q->paginate($perPage);
+
+        // Transform in-place : conserve la forme paginator native attendue par
+        // le frontend, tout en passant chaque user par UserResource (liste
+        // blanche → plus de fuite de email_verification_token / agency interne).
+        $page->getCollection()->transform(fn (User $user) => new UserResource($user));
+
+        return $page;
     }
 
     /**
@@ -65,6 +79,9 @@ class UserController extends Controller
     public function export(Request $request)
     {
         $q = User::query()->orderByDesc('id');
+        if (! is_super_admin()) {
+            $q->where('agency_id', tenant_id());
+        }
 
         if ($request->filled('role')) {
             $q->where('role', $request->get('role'));
@@ -156,10 +173,19 @@ class UserController extends Controller
             ], 422);
         }
 
+        // ── Multi-tenancy : un admin ne peut bulk-modifier que les users de son agence
+        $baseQuery = User::query();
+        if (! is_super_admin()) {
+            $baseQuery->where('agency_id', tenant_id());
+        }
+
         if ($action === 'activate') {
-            $updated = User::whereIn('id', $ids)->update(['actif' => 1]);
-        } else { // deactivate
-            $updated = User::whereIn('id', $ids)->update(['actif' => 0]);
+            if ($refus = $this->placeDisponible((clone $baseQuery)->whereIn('id', $ids)->where('actif', 0)->count())) {
+                return $refus;
+            }
+            $updated = (clone $baseQuery)->whereIn('id', $ids)->update(['actif' => 1]);
+        } else { // deactivate : jamais le propriétaire
+            $updated = (clone $baseQuery)->whereIn('id', $ids)->where('role', '!=', User::ROLE_OWNER)->update(['actif' => 0]);
         }
 
         return response()->json([
@@ -173,41 +199,146 @@ class UserController extends Controller
     {
         $data = $request->validated();
 
+        // ── Accès selon la formule : quota d'utilisateurs ────────────────────
+        // Le super_admin (support) n'est pas limité. On bloque uniquement la
+        // CRÉATION quand le quota est atteint (grandfathering : les agences déjà
+        // au-delà de la limite ne sont pas cassées, seuls les nouveaux ajouts le
+        // sont). Désactiver un utilisateur libère un siège.
+        $agency = current_agency();
+        if ($agency && ! is_super_admin() && ! $agency->canAddUser()) {
+            return response()->json([
+                'code'    => 'user_limit_reached',
+                'message' => "Votre formule « {$agency->plan} » est limitée à {$agency->userLimit()} utilisateur(s) actif(s). "
+                    . "Passez à une formule supérieure pour en ajouter davantage.",
+                'limit'   => $agency->userLimit(),
+                'current' => $agency->activeUsersCount(),
+            ], 403);
+        }
+
         $user = new User();
+        // Multi-tenancy : le modèle User n'a PAS le trait BelongsToAgency (pour
+        // pouvoir s'authentifier sans contexte tenant), donc AUCUNE auto-injection
+        // de agency_id. On rattache donc explicitement le compte à l'agence
+        // courante. Sans cela, agency_id resterait NULL et l'utilisateur serait
+        // bloqué dès son login par SetTenantContext ("compte incohérent").
+        $user->agency_id = tenant_id();
         $user->prenom = $data['prenom'] ?? null;
         $user->nom = $data['nom'] ?? null;
         $user->email = $data['email'];
-        $user->role = $data['role'] ?? 'employee';
+        $user->telephone = $data['telephone'] ?? null;
+        // Normalise le rôle legacy "employee" vers le rôle canonique "agent".
+        $user->role = $this->normalizeRole($data['role'] ?? User::ROLE_AGENT);
         $user->actif = isset($data['actif']) ? (int) !!$data['actif'] : 1;
-        $user->password = Hash::make($data['password']);
+        // Sans mot de passe choisi : un mot de passe provisoire, à changer à la première connexion
+        $provisoire = empty($data['password']) ? self::generateTempPassword() : null;
+        $user->password = Hash::make($provisoire ?? $data['password']);
+        $user->must_change_password = $provisoire !== null || ! empty($data['must_change_password']);
+        // Compte créé par un admin de confiance (identifiants remis en main
+        // propre, pas de tour par email) → email considéré comme vérifié.
+        // Sans cela, l'agent serait bloqué par EnsureEmailVerified.
+        $user->email_verified_at = now();
         $user->save();
 
-        // 🔔 Notif aux admins
+        // Notif aux admins
         $fullName = trim(($user->prenom ?? '') . ' ' . ($user->nom ?? '')) ?: $user->email;
         NotificationService::notifyAdmins(
             type:  'user_created',
-            title: "Nouvel utilisateur · {$fullName}",
+            title: "Nouvel utilisateur, {$fullName}",
             body:  "Rôle : " . ($user->role ?? 'employee'),
             url:   "/users",
             data:  ['user_id' => $user->id],
         );
 
-        return response()->json($user, 201);
+        // Même forme qu'avant (fiche à plat), avec le mot de passe provisoire montré une seule fois
+        return response()->json((new UserResource($user))->resolve(request()) + ($provisoire ? ['temp_password' => $provisoire] : []), 201);
+    }
+
+    /**
+     * Le compte du propriétaire n'est géré que par lui-même (ou le support) : un admin ne
+     * peut ni le réinitialiser (il pourrait alors s'y connecter), ni le désactiver, ni
+     * changer son rôle.
+     */
+    private function protegerProprietaire(Request $request, User $cible): ?\Illuminate\Http\JsonResponse
+    {
+        if ($cible->role === User::ROLE_OWNER && ! in_array($request->user()->role, [User::ROLE_OWNER, User::ROLE_SUPER_ADMIN], true)) {
+            return response()->json(['message' => 'Seul le propriétaire du compte agence peut modifier ce compte.'], 403);
+        }
+
+        return null;
+    }
+
+    /** Réactiver un compte occupe une place de la formule, comme en créer un. */
+    private function placeDisponible(int $combien = 1): ?\Illuminate\Http\JsonResponse
+    {
+        $agency = current_agency();
+        if (! $agency || is_super_admin() || $combien <= 0) {
+            return null;
+        }
+        $limite = $agency->userLimit();
+        if ($limite !== null && $agency->activeUsersCount() + $combien > $limite) {
+            return response()->json([
+                'code' => 'user_limit_reached', 'limit' => $limite, 'current' => $agency->activeUsersCount(),
+                'message' => "Votre formule « {$agency->plan} » est limitée à {$limite} utilisateur(s) actif(s). Désactivez un compte ou changez de formule.",
+            ], 403);
+        }
+
+        return null;
+    }
+
+    /**
+     * Convertit le rôle legacy "employee" vers le rôle canonique "agent".
+     *
+     * Le frontend historique poste encore "employee" ; le reste du système
+     * (middleware role:, helpers isAdmin()/role:owner,admin) raisonne en
+     * "agent". On normalise donc à l'écriture pour que la base converge vers
+     * des rôles cohérents, sans casser l'ancien client.
+     */
+    private function normalizeRole(?string $role): string
+    {
+        return $role === 'employee' ? User::ROLE_AGENT : (string) $role;
+    }
+
+    /**
+     * Vérifie qu'un user cible appartient à l'agence courante (sauf super_admin).
+     * Renvoie 404 sinon (sécurité multi-tenancy).
+     */
+    private function assertSameAgency(User $target): void
+    {
+        if (is_super_admin()) return;
+        if ($target->agency_id !== tenant_id()) {
+            abort(404);
+        }
     }
 
     public function show(User $user)
     {
-        return response()->json($user);
+        $this->assertSameAgency($user);
+        return new UserResource($user);
     }
 
     public function update(UpdateUserRequest $request, User $user)
     {
+        $this->assertSameAgency($user);
+        if ($refus = $this->protegerProprietaire($request, $user)) {
+            return $refus;
+        }
         $data = $request->validated();
+        // Le propriétaire reste propriétaire, et personne ne change son propre rôle
+        if ($user->role === User::ROLE_OWNER || $request->user()->id === $user->id) {
+            unset($data['role']);
+        }
+        if (array_key_exists('actif', $data) && ! $data['actif'] && $user->role === User::ROLE_OWNER) {
+            return response()->json(['message' => 'Le propriétaire du compte agence ne peut pas être désactivé.'], 422);
+        }
+        if (array_key_exists('actif', $data) && $data['actif'] && ! $user->actif && ($refus = $this->placeDisponible())) {
+            return $refus;
+        }
 
         if (array_key_exists('prenom', $data)) $user->prenom = $data['prenom'];
         if (array_key_exists('nom', $data)) $user->nom = $data['nom'];
         if (array_key_exists('email', $data)) $user->email = $data['email'];
-        if (array_key_exists('role', $data)) $user->role = $data['role'];
+        if (array_key_exists('telephone', $data)) $user->telephone = $data['telephone'];
+        if (array_key_exists('role', $data)) $user->role = $this->normalizeRole($data['role']);
         if (array_key_exists('actif', $data)) $user->actif = (int) !!$data['actif'];
 
         if (!empty($data['password'] ?? null)) {
@@ -224,15 +355,20 @@ class UserController extends Controller
 
         $user->save();
 
-        return response()->json($user);
+        return new UserResource($user);
     }
 
     // au lieu de supprimer: désactiver (option très pro)
         public function destroy(Request $request, User $user)
     {
+        $this->assertSameAgency($user);
+
         // Empêcher auto-désactivation
         if ($request->user()->id === $user->id) {
             return response()->json(['message' => 'Vous ne pouvez pas désactiver votre propre compte.'], 422);
+        }
+        if ($user->role === User::ROLE_OWNER) {
+            return response()->json(['message' => 'Le propriétaire du compte agence ne peut pas être désactivé.'], 422);
         }
 
         $user->actif = 0;
@@ -248,6 +384,12 @@ class UserController extends Controller
      */
     public function resetPassword(Request $request, User $user)
     {
+        $this->assertSameAgency($user);
+
+        if ($refus = $this->protegerProprietaire($request, $user)) {
+            return $refus;
+        }
+
         // Empêcher auto-reset (utiliser /password/change pour soi-même)
         if ($request->user()->id === $user->id) {
             return response()->json([
@@ -289,35 +431,31 @@ class UserController extends Controller
      */
     public function stats(User $user)
     {
-        // Activity logs récents (5 dernières actions)
-        $recentActivities = [];
-        if (\Schema::hasTable('activity_logs')) {
-            $recentActivities = \DB::table('activity_logs')
-                ->where('user_id', $user->id)
-                ->orderByDesc('created_at')
-                ->limit(5)
-                ->get(['action', 'description', 'created_at'])
-                ->toArray();
+        // ── Sécurité multi-tenancy : empêcher un admin d'agence A de consulter
+        //    les stats d'un user d'une agence B (sauf super_admin) ─────────────
+        if (! is_super_admin() && $user->agency_id !== tenant_id()) {
+            abort(404);
         }
+
+        // ── On utilise désormais ActivityLog (Eloquent) au lieu de DB::table
+        //    pour bénéficier du Global Scope multi-tenancy → pas de fuite cross-agence.
+
+        // Activity logs récents (5 dernières actions)
+        $recentActivities = \App\Models\ActivityLog::where('user_id', $user->id)
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get(['action', 'description', 'created_at'])
+            ->toArray();
 
         // Nombre de réservations créées par cet user (via activity_logs)
-        // (on n'a pas de FK user_id sur reservations, on utilise les logs comme proxy)
-        $reservationCount = 0;
-        if (\Schema::hasTable('activity_logs')) {
-            $reservationCount = \DB::table('activity_logs')
-                ->where('user_id', $user->id)
-                ->where('action', 'like', '%reservation%')
-                ->count();
-        }
+        $reservationCount = \App\Models\ActivityLog::where('user_id', $user->id)
+            ->where('action', 'like', '%reservation%')
+            ->count();
 
         // Dernière activité
-        $lastActivity = null;
-        if (\Schema::hasTable('activity_logs')) {
-            $lastActivity = \DB::table('activity_logs')
-                ->where('user_id', $user->id)
-                ->orderByDesc('created_at')
-                ->value('created_at');
-        }
+        $lastActivity = \App\Models\ActivityLog::where('user_id', $user->id)
+            ->orderByDesc('created_at')
+            ->value('created_at');
 
         return response()->json([
             'user_id'           => $user->id,
@@ -349,5 +487,22 @@ class UserController extends Controller
         $part3 = $symbols[random_int(0, strlen($symbols) - 1)];
 
         return $part1 . $part2 . $part3;
+    }
+
+    /**
+     * GET /equipe : les membres de l'agence, pour le filtre « Créé par » des
+     * listes. Ouvert à toute l'équipe : juste le nom et la photo, ni email ni rôle.
+     */
+    public function equipe()
+    {
+        $agency = current_agency();
+        if (! $agency) {
+            return response()->json([]);
+        }
+
+        return response()->json(User::query()->where('agency_id', $agency->id)
+            ->orderByDesc('actif')->orderBy('prenom')->orderBy('nom')
+            ->get(['id', 'prenom', 'nom', 'photo_path', 'actif'])
+            ->map(fn (User $u) => ['id' => $u->id, 'prenom' => $u->prenom, 'nom' => $u->nom, 'photo_url' => $u->photo_url, 'actif' => (bool) $u->actif]));
     }
 }

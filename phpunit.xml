@@ -19,7 +19,11 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <!-- Base dédiée : « php artisan tests:preparer-base » la crée, sans données réelles -->
+        <env name="DB_DATABASE" value="universal_tours_test" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
+        <!-- Vérification d'email désactivée par défaut en test (un test dédié l'active). -->
+        <env name="ENFORCE_EMAIL_VERIFICATION" value="false"/>
         <env name="CACHE_DRIVER" value="array"/>
         <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
         <!-- <env name="DB_DATABASE" value=":memory:"/> -->

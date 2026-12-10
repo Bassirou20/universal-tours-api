@@ -2,17 +2,18 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToAgency;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class LigneReservation extends Model
 {
-    use HasFactory;
+    use HasFactory, BelongsToAgency;
 
     protected $table = 'lignes_reservation';
 
     protected $fillable = [
-        'reservation_id','produit_id','designation','quantite','prix_unitaire','taxe','total_ligne','options'
+        'agency_id','reservation_id','produit_id','designation','quantite','prix_unitaire','taxe','total_ligne','options'
     ];
 
     protected $casts = [

@@ -1,0 +1,112 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use App\Models\Agency;
+use App\Models\User;
+use App\Support\Tenant;
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Middleware multi-tenancy — définit le "tenant courant" (= agence) en début de requête.
+ *
+ * Règles :
+ *  1. User normal (owner/admin/agent) → tenant = son agence (user->agency_id)
+ *  2. Super_admin sans X-Agency-Id → tenant = NULL (vue cross-agences)
+ *  3. Super_admin avec X-Agency-Id valide → tenant = cette agence (mode impersonate)
+ *
+ * Vérifications de sécurité :
+ *  - Si user normal a un agency_id NULL → 403 (state incohérent, ne devrait jamais arriver)
+ *  - Si l'agence est `suspended` ou `canceled` → 403 avec message clair
+ *  - Si super_admin demande une agence inexistante → 404
+ *
+ * À appliquer APRÈS auth:sanctum (a besoin de $request->user()).
+ */
+class SetTenantContext
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+
+        // Sans user authentifié, on ne définit pas de tenant (laisser le contrôleur gérer).
+        // Ne devrait pas arriver car ce middleware tourne après auth:sanctum.
+        if (! $user) {
+            return $next($request);
+        }
+
+        // ─── Cas 1 : Super-admin ─────────────────────────────────────────────
+        if ($user->role === User::ROLE_SUPER_ADMIN) {
+            return $this->handleSuperAdmin($request, $next);
+        }
+
+        // ─── Cas 2 : User normal — DOIT avoir une agency_id ──────────────────
+        if (! $user->agency_id) {
+            return response()->json([
+                'message' => 'Compte utilisateur incohérent : aucune agence associée. Contactez le support.',
+            ], 403);
+        }
+
+        $agency = Agency::find($user->agency_id);
+
+        if (! $agency) {
+            return response()->json([
+                'message' => 'Agence introuvable. Contactez le support.',
+            ], 403);
+        }
+
+        // Bloquer l'accès si l'agence est suspendue ou résiliée
+        if (! $agency->canAccessApp()) {
+            return response()->json([
+                'message' => 'L\'accès à votre agence est désactivé.',
+                'status'  => $agency->status,
+                'reason'  => $this->humanReadableStatus($agency->status),
+            ], 403);
+        }
+
+        // Tenant défini = agence du user
+        Tenant::set($agency->id, false);
+
+        return $next($request);
+    }
+
+    /**
+     * Gestion spécifique du super_admin (peut consulter n'importe quelle agence).
+     */
+    protected function handleSuperAdmin(Request $request, Closure $next): Response
+    {
+        $requestedAgencyId = $request->header('X-Agency-Id');
+
+        if (! $requestedAgencyId) {
+            // Vue cross-agences (super_admin dashboard)
+            Tenant::set(null, true);
+            return $next($request);
+        }
+
+        $agency = Agency::find($requestedAgencyId);
+
+        if (! $agency) {
+            return response()->json([
+                'message' => "Agence #{$requestedAgencyId} introuvable.",
+            ], 404);
+        }
+
+        // Le super_admin peut consulter même une agence suspendue (pour debug/support)
+        Tenant::set($agency->id, true);
+        return $next($request);
+    }
+
+    /**
+     * Message lisible selon le statut de l'agence.
+     */
+    protected function humanReadableStatus(string $status): string
+    {
+        return match ($status) {
+            Agency::STATUS_SUSPENDED => 'Votre agence a été suspendue. Régularisez votre paiement ou contactez le support.',
+            Agency::STATUS_CANCELED  => 'Votre abonnement a été résilié. Contactez le support pour réactiver.',
+            default                  => 'Statut inconnu.',
+        };
+    }
+}

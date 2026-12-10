@@ -2,18 +2,24 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToAgency;
+use App\Traits\GardeLeCreateur;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 
 class ClientAvoir extends Model
 {
-    use LogsActivity;
+    use LogsActivity, BelongsToAgency, GardeLeCreateur;
+
+    public const COLONNE_CREATEUR = 'user_id';
     protected $table = 'client_avoirs';
 
     protected $fillable = [
+        'agency_id',
         'client_id',
         'user_id',
         'facture_id',
+        'paiement_id',
         'type',
         'montant',
         'solde_apres',
@@ -41,6 +47,11 @@ class ClientAvoir extends Model
     public function facture()
     {
         return $this->belongsTo(Facture::class);
+    }
+
+    public function paiement()
+    {
+        return $this->belongsTo(Paiement::class);
     }
 
     // ─── Static helpers ──────────────────────────────────────────────────────

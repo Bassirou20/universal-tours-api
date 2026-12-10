@@ -1,0 +1,269 @@
+# Mise en production d'Hironda
+
+Ce document liste ce qu'il faut sur le serveur pour que l'API tourne de façon sûre. La commande
+`php artisan production:verifier` vérifie la plupart de ces points et dit ce qui manque.
+
+## Serveur
+
+- **PHP 8.3 ou plus** (Laravel 13), avec les extensions `pdo_mysql`, `mbstring`, `zip`, `gd`, `intl`, `bcmath`.
+- **MySQL 8 ou MariaDB 10.6+**. La base tourne en « READ COMMITTED » : si le journal binaire est
+  activé, il doit être en `binlog_format=ROW` (ou `MIXED`), jamais `STATEMENT`.
+- **HTTPS obligatoire** : le site (Vercel) est en https et ne peut pas appeler une API en http.
+  Derrière un proxy ou un hébergeur qui fait le https, mettez `TRUSTED_PROXIES=*`.
+- Au moins **1 Go libre** sur le disque (sauvegardes, journaux, factures).
+
+## Fichier `.env` de production
+
+```
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=                       # php artisan key:generate
+APP_URL=https://api.votre-domaine.com
+TRUSTED_PROXIES=*              # si un proxy fait le https
+
+CORS_ALLOWED_ORIGINS=https://app.votre-domaine.com   # le site, et lui seul
+
+LOG_CHANNEL=stack
+LOG_STACK=daily                # un fichier par jour, gardés 14 jours
+LOG_LEVEL=warning
+
+MAIL_MAILER=smtp
+MAIL_HOST=...
+MAIL_PORT=587
+MAIL_USERNAME=...
+MAIL_PASSWORD=...
+MAIL_FROM_ADDRESS=noreply@votre-domaine.com
+PLATFORM_ALERT_EMAIL=vous@votre-domaine.com   # reçoit les alertes d'erreur
+
+SANCTUM_EXPIRATION=43200       # durée maximale d'une connexion, en minutes (30 jours)
+SANCTUM_INACTIVITE_JOURS=14    # déconnexion après 14 jours sans usage
+
+MYSQLDUMP_PATH=mysqldump       # chemin de mysqldump si besoin
+SAUVEGARDE_DISQUE=             # un disque de config/filesystems.php hors du serveur (S3, FTP…)
+
+GOOGLE_CLIENT_ID=              # connexion et inscription avec Google (voir plus bas) ; vide = boutons cachés
+```
+
+## Connexion avec Google
+
+1. Sur https://console.cloud.google.com : créer un projet, puis « API et services » > « Écran de
+   consentement OAuth » (type Externe, nom Hironda, email d'assistance, logo facultatif). Les
+   seules informations demandées sont l'email et le profil : aucune validation Google n'est
+   nécessaire pour ces deux-là.
+2. « Identifiants » > « Créer des identifiants » > « ID client OAuth » > type **Application Web**.
+   Dans « Origines JavaScript autorisées », ajouter l'adresse exacte du site :
+   `https://app.votre-domaine.com` (et `http://localhost:5173` + `http://localhost` pour travailler
+   en local). Aucune « URI de redirection » n'est nécessaire.
+3. Copier l'ID client (`….apps.googleusercontent.com`) **aux deux endroits** :
+   - API : `GOOGLE_CLIENT_ID=` dans `.env`, puis `php artisan config:cache` ;
+   - site : `VITE_GOOGLE_CLIENT_ID=` dans Vercel (ou `.env.local` en local), puis recompiler.
+4. Vérifier : le bouton « Continuer avec Google » apparaît sur la page de connexion et sur
+   l'inscription.
+
+L'ID client n'est pas un secret (il est visible dans la page). L'API vérifie elle-même chaque
+jeton Google (signature, application, date, email confirmé) ; un compte existant est retrouvé par
+son email et relié à Google à la première connexion. Une adresse inconnue ne crée rien : la
+personne est envoyée vers l'inscription.
+
+## Tâches automatiques
+
+Une seule ligne dans le cron du serveur :
+
+```
+* * * * * cd /chemin/vers/api && php artisan schedule:run >> /dev/null 2>&1
+```
+
+Elle lance : les relances de factures (9 h), le résumé du soir (19 h), le suivi des places de
+voyages (chaque heure), les abonnements (8 h), les **rappels avant les départs (8 h 30)**, le
+ménage des notifications (dimanche), la **sauvegarde de la base (2 h)** et le ménage des
+connexions expirées.
+
+Les rappels (`notifications:rappels`) n'ont pas de table à eux : ils sont calculés à la volée
+(les échéances lisent la table `facture_echeances`, voir plus bas). L'équipe n'est prévenue que s'il y a du nouveau, et les clients de l'an dernier à relancer
+partent le lundi. Pour essayer à la main sur une agence : `php artisan notifications:rappels
+--agency=ID` (ajouter `--relances` pour les clients à relancer).
+
+## À chaque mise à jour
+
+L'API d'abord, le site ensuite : le nouveau site a besoin des nouvelles colonnes de la base.
+
+```
+php artisan sauvegarde:base      # copie de la base avant de toucher à quoi que ce soit
+php artisan down                 # l'API répond « maintenance » pendant la mise à jour
+git pull                         # ou toute autre façon d'amener le nouveau code
+composer install --no-dev --optimize-autoloader
+php artisan config:clear         # les migrations lisent le .env, pas un ancien cache
+php artisan migrate --force
+php artisan config:cache && php artisan route:cache && php artisan view:cache
+php artisan storage:link        # la première fois
+php artisan up
+php artisan production:verifier
+```
+
+Puis le site : Vercel recompile tout seul quand `master` est poussé sur GitHub (sinon, bouton
+« Redeploy »). Pour finir, ouvrir `/api/sante`, se connecter, ouvrir une facture et son PDF.
+
+## Première mise à jour d'un serveur resté à la version de mai
+
+Le serveur qui tourne encore la version de GitHub de mai (« Finalisation de la première
+version ») a 41 migrations à passer, dont celles des agences. Répété le 2026-12-10 sur une copie
+de cette version remplie de données : `php artisan migrate --force` passe d'un coup.
+
+- La commande `sauvegarde:base` n'existe pas encore dans la version de mai : la première fois,
+  faire la copie de la base avec `mysqldump` (ou l'outil de l'hébergeur) avant tout le reste.
+- **Avant les migrations**, ajouter au `.env` du serveur `SUPER_ADMIN_EMAIL=` suivi de l'email
+  du compte qui pilote la plateforme. Ce compte devient super-admin (sans agence). Sans cette
+  ligne, personne n'est promu et ce compte reste dans l'agence Universal Tours.
+- La migration `2026_05_27_000002` crée l'agence n° 1 « Universal Tours » (formule Entreprise,
+  active) si elle n'existe pas, et y rattache tous les comptes et toutes les données déjà là.
+  Le premier administrateur restant devient propriétaire de l'agence, les « employee »
+  deviennent « agent ».
+- Les anciens événements et leurs forfaits ne sont plus affichés (l'écran Forfaits n'existe plus) :
+  les reprendre dans Voyages juste après les migrations, d'abord à blanc pour relire :
+
+  ```
+  php artisan voyages:reprendre 1 --simuler
+  php artisan voyages:reprendre 1
+  ```
+
+  Rien n'est effacé dans les anciennes tables, et la commande peut être relancée sans rien doubler.
+
+## Vitesse
+
+- **OPcache** activé dans le PHP du serveur (`opcache.enable=1`) : PHP garde le code compilé en
+  mémoire au lieu de le relire à chaque requête. Avec les `config:cache`, `route:cache` et
+  `view:cache` ci-dessus, c'est le réglage qui compte le plus.
+- **Compression** gzip (ou brotli) activée dans nginx ou Apache pour `application/json` : les
+  listes arrivent plus vite sur une connexion mobile.
+- `php artisan migrate --force` ajoute les index (agence, date) de la migration
+  `2026_12_05_000002_index_vitesse` : les listes et le tableau de bord restent rapides quand les
+  tables grossissent. Aucune donnée n'est modifiée.
+- Côté site, `vercel.json` demande au navigateur de garder un an les fichiers du dossier
+  `assets` : leurs noms changent à chaque nouvelle version, il n'y a donc rien à vider.
+
+## Cachet et signature des agences
+
+- `php artisan migrate --force` ajoute la colonne `cachet_path` (migration
+  `2026_12_08_000001_add_cachet_to_agencies`).
+- Les cachets sont rangés dans `storage/app/agency-cachets`, **hors du dossier public** : ce
+  dossier doit être accessible en écriture par PHP et **inclus dans les sauvegardes de fichiers**
+  (comme `storage/app/public` pour les logos). Ne jamais le relier au dossier `public`.
+- Le PHP du serveur a besoin de l'extension **GD** (déjà utilisée par les PDF) ; l'extension
+  **exif** est conseillée (photos de téléphone remises à l'endroit).
+- Les photos peuvent peser 5 Mo : `upload_max_filesize` et `post_max_size` à 8M au moins, et
+  `client_max_body_size 8m;` dans nginx.
+
+## Qui a créé chaque fiche
+
+- `php artisan migrate --force` (migration `2026_12_08_000002_ajouter_createur_partout`) ajoute
+  la colonne `created_by` aux clients, réservations, factures, demandes de visa, cotations,
+  dépenses, fournisseurs, produits et voyages. Elle remplit aussi, pour les fiches déjà là,
+  l'auteur que le journal d'activité connaît (première ligne « créé » de la fiche, même agence,
+  membre encore présent) ; les autres restent « Non noté ». Rien d'autre n'est modifié.
+- À lancer **avant** de mettre en ligne la nouvelle version de l'API : sans la colonne, la
+  création d'une fiche échoue.
+
+## Facture du dossier et paiement en plusieurs fois
+
+- `php artisan migrate --force` (migration `2026_12_08_000003_facture_dossier_et_echeances`)
+  ajoute : `dossier_id` et `groupe_id` aux factures, `lot` aux paiements, la table
+  `facture_echeances`, `plan_paiement` aux départs de voyage, et `dossier_id` aux liens et
+  documents de suivi. Les données déjà là ne sont pas modifiées : aucun dossier n'est regroupé
+  tant qu'un agent ne clique pas sur « Faire une seule facture ».
+- À lancer **avant** de mettre en ligne la nouvelle version de l'API : sans ces colonnes, les
+  factures, les paiements, la page de suivi client et les rappels de 8 h 30 (catégorie des
+  échéances) échouent.
+- Rien n'est envoyé au client automatiquement : les échéances proches ou en retard arrivent dans
+  Rappels et dans la notification de 8 h 30, et l'agent écrit lui-même sur WhatsApp. Aucune place
+  n'est libérée toute seule.
+
+## TVA au choix de chaque agence
+
+- `php artisan migrate --force` (migration `2026_12_08_000004_tva_par_agence`) ajoute
+  `tva_active` (non par défaut) et `tva_taux` (18 par défaut) aux agences, puis `tva_taux` et
+  `montant_tva` aux réservations, demandes de visa et factures. La TVA reste coupée pour toutes
+  les agences : rien ne change tant qu'une agence ne la coche pas dans ses paramètres.
+- À lancer **avant** de mettre en ligne la nouvelle version de l'API : sans ces colonnes, la
+  création des ventes, des visas et des factures échoue.
+- La TVA porte seulement sur les frais de l'agence. Le taux est figé sur chaque vente : changer
+  le taux ou couper la TVA ne touche pas les ventes déjà enregistrées.
+
+## Trois formules et paiement des abonnements
+
+- Formules : **Standard 17 800**, **Pro 31 200** XOF par mois, **Entreprise** sur devis. Starter
+  n'existe plus. Si le `.env` du serveur contient `BILLING_PRICE_STANDARD`, `BILLING_PRICE_PRO`
+  ou `BILLING_PRICE_STARTER`, les corriger ou les retirer (sinon les anciens prix restent).
+- `php artisan migrate --force` (migration `2026_12_09_000001_retirer_formule_starter`) passe les
+  agences encore en Starter en Standard, avec la même échéance, et le note dans leur journal.
+  Elles paieront le prix Standard au prochain renouvellement. L'historique des paiements n'est
+  pas modifié.
+- `BILLING_PROVIDER=paydunya` est obligatoire en production : avec `fake`, le paiement en ligne
+  est refusé (aucune formule ne peut changer sans paiement). `php artisan production:verifier`
+  contrôle le fournisseur, les clés, le mode `live` et l'adresse de confirmation en https.
+- L'adresse de confirmation publique n'accepte plus que PayDunya (`/api/billing/webhook/paydunya`)
+  et n'active une formule qu'après avoir revérifié le paiement auprès de PayDunya.
+- Le super-admin est prévenu dans sa cloche à chaque étape (paiement lancé, reçu, non abouti,
+  changement de formule, demande Entreprise) ; chaque étape est aussi notée dans le journal de
+  l'agence (action « abonnement »).
+- Depuis le 2026-12-10 : **Standard = 3 utilisateurs actifs** (au lieu de 10) ; **dossiers client
+  et lien de suivi = Pro et Entreprise** (et l'essai). Réglé dans `config/billing.php` : faire
+  `php artisan config:cache` et `php artisan route:cache` après la mise en ligne.
+  Avant de déployer, regarder en production les agences Standard :
+  - plus de 3 utilisateurs actifs : leurs comptes continuent de marcher, mais elles ne peuvent plus
+    en ajouter (ni en réactiver) tant qu'elles n'en désactivent pas ou ne passent pas en Pro ;
+  - des dossiers ou des liens de suivi : rien n'est effacé, mais le menu Dossiers disparaît et les
+    liens déjà envoyés répondent « plus actif » au client. Tout revient si l'agence passe en Pro.
+    Une facture unique de dossier déjà faite reste une facture normale, payable dans Factures.
+
+## Nouveau nom : Hironda (ancien nom Itinéo)
+
+- `.env` du serveur : `APP_NAME=Hironda` (nom de l'expéditeur et du pied des e-mails) et, si la
+  ligne existe, `PAYDUNYA_STORE_NAME="Hironda"` (nom affiché sur la page de paiement PayDunya).
+  Puis `php artisan config:cache`.
+- Le logo des e-mails est `public/email/hironda-logo.png`. L'ancien `itineo-logo.png` reste en
+  place pour les e-mails déjà envoyés.
+- Hors du code, à changer à la main : le nom de l'application sur l'écran de consentement Google
+  (Google Cloud, « Écran de consentement OAuth »), le nom de la boutique dans le tableau de bord
+  PayDunya, et le titre du projet sur Vercel si besoin.
+- Les pages publiques citent `contact@hironda.com` et `https://hironda.com` : réserver le domaine
+  `hironda.com` et créer cette adresse avant la mise en ligne.
+- Les téléphones où l'appli est déjà installée gardent parfois l'ancienne icône quelques jours ;
+  la désinstaller puis la réinstaller depuis `/installer` affiche tout de suite la nouvelle.
+
+## Sauvegardes
+
+`php artisan sauvegarde:base` écrit une copie compressée dans `storage/app/sauvegardes`, gardée
+14 jours. **Une sauvegarde sur le même serveur ne protège pas d'une panne du serveur** :
+configurez `SAUVEGARDE_DISQUE` pour en envoyer une copie ailleurs, et testez une restauration
+de temps en temps :
+
+```
+gunzip < sauvegarde.sql.gz | mysql -u ... nom_de_la_base
+```
+
+## Surveillance
+
+- `GET /api/sante` répond `{"ok":true,"base":true}` : à brancher sur un service de surveillance
+  (UptimeRobot, etc.) pour être prévenu si l'API ou la base tombe.
+- Une erreur inattendue envoie un e-mail à `PLATFORM_ALERT_EMAIL` (une fois par erreur toutes
+  les 30 minutes). Le détail est dans `storage/logs`.
+
+## Site (Vercel)
+
+Dans les variables d'environnement du projet Vercel : `VITE_API_BASE_URL=https://api.votre-domaine.com/api`.
+Sans elle, la compilation de production s'arrête avec un message clair.
+Pour les boutons Google : `VITE_GOOGLE_CLIENT_ID=` (le même ID client que l'API, voir plus haut).
+
+Appli installable : `public/manifest.webmanifest`, `public/sw.js`, `public/hors-ligne.html` et
+`public/icons/`. Le site doit être servi en **HTTPS** (Vercel le fait). `vercel.json` interdit de
+garder `sw.js` en cache, pour que chaque mise en ligne soit prise tout de suite. Le service
+worker ne garde aucun fichier de l'appli, seulement la page « Pas de connexion internet ».
+
+## Tests
+
+Les tests utilisent leur propre base, `universal_tours_test`, jamais la base de travail :
+
+```
+php artisan tests:preparer-base   # une fois, ou pour repartir de zéro
+php artisan test
+```

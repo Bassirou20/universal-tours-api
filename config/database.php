@@ -56,6 +56,8 @@ return [
             'collation' => 'utf8mb4_unicode_ci',
             'prefix' => '',
             'prefix_indexes' => true,
+            // Chaque lecture voit le dernier état validé, et deux écritures voisines ne se bloquent pas
+            'isolation_level' => env('DB_ISOLATION', 'READ COMMITTED'),
             'strict' => true,
             'engine' => null,
             'options' => extension_loaded('pdo_mysql') ? array_filter([
@@ -107,6 +109,13 @@ return [
     */
 
     'migrations' => 'migrations',
+
+    // Sauvegarde nocturne (php artisan sauvegarde:base)
+    'sauvegarde' => [
+        'mysqldump' => env('MYSQLDUMP_PATH', 'mysqldump'),
+        'disque'    => env('SAUVEGARDE_DISQUE'),
+        'jours'     => (int) env('SAUVEGARDE_JOURS', 14),
+    ],
 
     /*
     |--------------------------------------------------------------------------

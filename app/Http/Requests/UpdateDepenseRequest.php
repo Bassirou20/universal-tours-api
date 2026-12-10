@@ -19,7 +19,8 @@ class UpdateDepenseRequest extends FormRequest
             'montant' => ['sometimes','numeric','min:0'],
             'mode_paiement' => ['nullable','string','max:50'],
             'statut' => ['nullable','in:paye,en_attente'],
-            'reservation_id' => ['nullable','exists:reservations,id'],
+            'reservation_id' => ['nullable', existsInTenant('reservations')],
+            'depart_id' => ['nullable', existsInTenant('voyage_departs')],
             'notes' => ['nullable','string'],
         ];
     }

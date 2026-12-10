@@ -10,6 +10,10 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        // AgencySeeder DOIT tourner en premier : toutes les autres entités
+        // seront rattachées à cette agence par défaut (id=1).
+        $this->call(AgencySeeder::class);
+
         User::updateOrCreate(
             ['email' => 'admin@universal-tours.com'],
             ['nom' => 'Admin','prenom' => 'Admin','password' => Hash::make('password'),'role' => 'admin']

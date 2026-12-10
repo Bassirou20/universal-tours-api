@@ -17,15 +17,16 @@ class UpdateReservationRequest extends FormRequest
     public function rules(): array
     {
         return [
-            // ✅ permettre de changer le client en update
-            'client_id' => ['sometimes', 'nullable', 'exists:clients,id'],
+            // permettre de changer le client en update
+            // Multi-tenancy : le client doit appartenir à l'agence courante
+            'client_id' => ['sometimes', 'nullable', existsInTenant('clients')],
 
             // type optionnel en update
-            'type' => ['sometimes', Rule::in(Reservation::TYPES)],
+            'type' => ['sometimes', Rule::in(array_diff(Reservation::TYPES, [Reservation::TYPE_EVISA]))],
 
-            // produit/forfait optionnels en update (contrôlés ensuite)
-            'produit_id' => ['sometimes', 'nullable', 'exists:produits,id'],
-            'forfait_id' => ['sometimes', 'nullable', 'exists:forfaits,id'],
+            // produit/forfait optionnels en update — scopés par agence
+            'produit_id' => ['sometimes', 'nullable', existsInTenant('produits')],
+            'forfait_id' => ['sometimes', 'nullable', existsInTenant('forfaits')],
 
             // Statut
             'statut' => ['sometimes', Rule::in(['en_attente', 'confirmee', 'annulee'])],
@@ -42,7 +43,7 @@ class UpdateReservationRequest extends FormRequest
             // Passager / bénéficiaire (UPDATE)
             'passenger_is_client' => ['sometimes', 'boolean'],
 
-            'passenger_id' => ['sometimes', 'nullable', 'exists:participants,id'],
+            'passenger_id' => ['sometimes', 'nullable', existsInTenant('participants')],
 
             'passenger' => ['sometimes', 'array'],
             'passenger.nom' => ['required_with:passenger', 'string', 'max:100'],
@@ -50,18 +51,18 @@ class UpdateReservationRequest extends FormRequest
             'passenger.passport' => ['nullable', 'string', 'max:80'],
             'passenger.sexe' => ['nullable', 'in:M,F'],
 
-            // ✅ Passagers multiples billet avion (manquait → était ignoré par validated())
+            // Passagers multiples billet avion (manquait → était ignoré par validated())
             'passengers' => ['sometimes', 'array'],
             'passengers.*.nom' => ['required_with:passengers', 'string', 'max:100'],
             'passengers.*.prenom' => ['nullable', 'string', 'max:100'],
             'passengers.*.passport' => ['nullable', 'string', 'max:80'],
             'passengers.*.sexe' => ['nullable', 'in:M,F'],
 
-            // ✅ Champs vol (root) - tous optionnels + NULLABLE
+            // Champs vol (root) - tous optionnels + NULLABLE
             'ville_depart'  => ['sometimes', 'nullable', 'string', 'max:100'],
             'ville_arrivee' => ['sometimes', 'nullable', 'string', 'max:100'],
-            'date_depart'   => ['sometimes', 'nullable', 'date'], // ✅ nullable
-            'date_arrivee'  => ['sometimes', 'nullable', 'date'], // ✅ nullable
+            'date_depart'   => ['sometimes', 'nullable', 'date'], // nullable
+            'date_arrivee'  => ['sometimes', 'nullable', 'date'], // nullable
             'compagnie'     => ['sometimes', 'nullable', 'string', 'max:100'],
             'pnr'           => ['sometimes', 'nullable', 'string', 'max:50'],
             'classe'        => ['sometimes', 'nullable', 'string', 'max:50'],
@@ -87,6 +88,28 @@ class UpdateReservationRequest extends FormRequest
             'evisa_details.type_visa'        => ['sometimes', 'nullable', 'string', 'max:50'],
             'evisa_details.date_voyage'      => ['sometimes', 'nullable', 'date'],
             'evisa_details.duree_sejour'     => ['sometimes', 'nullable', 'string', 'max:100'],
+
+            // Hôtel : détails du séjour
+            'hotel_details' => ['sometimes', 'array'],
+            'hotel_details.etablissement'       => ['sometimes', 'nullable', 'string', 'max:150'],
+            'hotel_details.ville'               => ['sometimes', 'nullable', 'string', 'max:100'],
+            'hotel_details.date_arrivee'        => ['required_with:hotel_details', 'date'],
+            'hotel_details.date_depart'         => ['required_with:hotel_details', 'date', 'after:hotel_details.date_arrivee'],
+            'hotel_details.nb_chambres'         => ['sometimes', 'nullable', 'integer', 'min:1', 'max:500'],
+            'hotel_details.type_chambre'        => ['sometimes', 'nullable', 'string', 'max:60'],
+            'hotel_details.pension'             => ['sometimes', 'nullable', 'string', 'max:60'],
+            'hotel_details.numero_confirmation' => ['sometimes', 'nullable', 'string', 'max:80'],
+
+            // Voiture : détails de la location
+            'car_details' => ['sometimes', 'array'],
+            'car_details.vehicule'            => ['sometimes', 'nullable', 'string', 'max:150'],
+            'car_details.date_prise'          => ['required_with:car_details', 'date'],
+            'car_details.date_restitution'    => ['required_with:car_details', 'date', 'after_or_equal:car_details.date_prise'],
+            'car_details.lieu_prise'          => ['sometimes', 'nullable', 'string', 'max:150'],
+            'car_details.lieu_restitution'    => ['sometimes', 'nullable', 'string', 'max:150'],
+            'car_details.nb_vehicules'        => ['sometimes', 'nullable', 'integer', 'min:1', 'max:500'],
+            'car_details.avec_chauffeur'      => ['sometimes', 'nullable', 'boolean'],
+            'car_details.numero_confirmation' => ['sometimes', 'nullable', 'string', 'max:80'],
         ];
     }
 
@@ -118,38 +141,10 @@ class UpdateReservationRequest extends FormRequest
                     $v->errors()->add('forfait_id', "Un billet d'avion ne doit pas être lié à un forfait.");
                 }
 
-                /**
-                 * ✅ Nouvelle règle:
-                 * - En UPDATE, si l'utilisateur envoie AU MOINS 1 champ vol,
-                 *   on accepte que date_depart / date_arrivee soient NULL (ton souhait),
-                 *   mais on exige au minimum ville_depart + ville_arrivee (et compagnie si tu veux).
-                 */
-                $flightFields = ['ville_depart', 'ville_arrivee', 'date_depart', 'date_arrivee', 'compagnie', 'pnr', 'classe'];
+                // Comme à la création, le trajet peut rester incomplet (billets importés,
+                // trajet connu plus tard) : seules les dates sont contrôlées.
 
-                $anyFlightFieldSent = false;
-                foreach ($flightFields as $field) {
-                    if ($this->exists($field)) {
-                        $anyFlightFieldSent = true;
-                        break;
-                    }
-                }
-
-                if ($anyFlightFieldSent) {
-                    // ✅ on exige juste les villes (le reste peut être null)
-                    if (!$this->filled('ville_depart')) {
-                        $v->errors()->add('ville_depart', "Le champ ville_depart est requis si tu modifies le vol.");
-                    }
-                    if (!$this->filled('ville_arrivee')) {
-                        $v->errors()->add('ville_arrivee', "Le champ ville_arrivee est requis si tu modifies le vol.");
-                    }
-
-                    // Optionnel: exiger compagnie si tu veux
-                    // if (!$this->filled('compagnie')) {
-                    //     $v->errors()->add('compagnie', "Le champ compagnie est requis si tu modifies le vol.");
-                    // }
-                }
-
-                // ✅ cohérence dates seulement si les 2 sont présentes et non null
+                // cohérence dates seulement si les 2 sont présentes et non null
                 if ($this->filled('date_depart') && $this->filled('date_arrivee')) {
                     try {
                         $depart = new \DateTime($this->input('date_depart'));

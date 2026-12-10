@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -9,10 +10,18 @@ class StoreUserRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
+     *
+     * Owner, admin et super_admin peuvent créer des utilisateurs. L'ancien
+     * contrôle `role === 'admin'` excluait à tort l'owner (rôle le plus élevé
+     * de l'agence) et le super_admin.
      */
     public function authorize(): bool
     {
-        return $this->user()?->role === 'admin';
+        return in_array($this->user()?->role, [
+            User::ROLE_OWNER,
+            User::ROLE_ADMIN,
+            User::ROLE_SUPER_ADMIN,
+        ], true);
     }
 
     /**
@@ -25,10 +34,15 @@ class StoreUserRequest extends FormRequest
         return [
             'prenom' => ['nullable', 'string', 'max:150'],
             'nom' => ['required', 'string', 'max:150'],
+            'telephone' => \App\Models\User::REGLE_TELEPHONE,
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'role' => ['required', Rule::in(['admin','employee'])],
+            // "agent" est le rôle canonique ; "employee" reste accepté (legacy
+            // frontend) et sera normalisé en "agent" par le contrôleur.
+            'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
             'actif' => ['nullable', Rule::in([0,1,true,false])],
-            'password' => ['required','string','min:6'],
+            // Facultatif : sans mot de passe, un mot de passe provisoire est créé et montré une fois
+            'password' => ['nullable','string','min:8'],
+            'must_change_password' => ['sometimes', 'boolean'],
         ];
     }
 }

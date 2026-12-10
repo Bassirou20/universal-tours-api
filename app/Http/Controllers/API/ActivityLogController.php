@@ -10,8 +10,18 @@ class ActivityLogController extends Controller
 {
     public function index(Request $request)
     {
-        $q = ActivityLog::with('user:id,nom,prenom,email')
+        // Inclut l'agence du log (utile pour le super_admin qui voit cross-agences)
+        $q = ActivityLog::with([
+                'user:id,nom,prenom,email',
+                'agency:id,name,ref_prefix,logo_url',
+            ])
             ->orderByDesc('created_at');
+
+        // Filtre agency_id : seulement pour super_admin sans impersonate
+        // (sinon le Global Scope filtre déjà par tenant)
+        if ($agencyId = $request->get('agency_id')) {
+            $q->where('agency_id', (int) $agencyId);
+        }
 
         if ($userId = $request->get('user_id')) {
             $q->where('user_id', (int) $userId);

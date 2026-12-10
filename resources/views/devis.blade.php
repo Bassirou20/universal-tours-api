@@ -114,8 +114,8 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   $validite = $devis['validite'] ?? null;
 
   $total = (float)($montant_total ?? 0);
-  $sous  = (float)($reservation->montant_sous_total ?? 0);
-  $taxes = (float)($reservation->montant_taxes ?? 0);
+  // TVA de l'agence sur ses frais, ajoutée au prix
+  $tva = (float)($reservation->montant_tva ?? 0);
 
   $payLabel   = $pay['label']   ?? 'NON PAYÉ';
   $paid       = (float)($pay['paid']      ?? 0);
@@ -154,21 +154,27 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
 <div class="top-bar"></div>
 <div class="page">
 
-{{-- Header --}}
+{{-- Header : informations de l'agence émettrice --}}
+@php
+  $agencyName  = $agency->name ?? '';
+  $agencyColor = $agency->primary_color ?? '#0f3460';
+@endphp
 <table class="hdr">
   <tr>
     <td class="hdr-logo">
       @if($logoPath && file_exists($logoPath))
-        <img src="{{ $logoPath }}" alt="Universal Tours">
+        <img src="{{ $logoPath }}" alt="{{ $agencyName }}">
       @else
-        <div class="brand">UNIVERSAL TOURS</div>
+        <div class="brand" style="color: {{ $agencyColor }};">{{ strtoupper($agencyName) }}</div>
       @endif
     </td>
     <td class="hdr-info">
-      <span class="co-name">UNIVERSAL TOURS SARL</span>
-      Villa n°D40, Cité BCEAO – Nord Foire – Dakar, Sénégal<br>
-      NINEA : 010321503 &nbsp;|&nbsp; RC : SN.DKR.2023 B.22726<br>
-      Tél : +221 77 579 96 01 &nbsp;|&nbsp; universaltoursn@gmail.com
+      <span class="co-name" style="color: {{ $agencyColor }};">{{ strtoupper($agencyName) }}</span>
+      @if(!empty($agency?->address)){{ $agency->address }}<br>@endif
+      @if(!empty($agency?->legal_mentions)){{ $agency->legal_mentions }}<br>@endif
+      @if(!empty($agency?->phone))Tél : {{ $agency->phone }}@endif
+      @if(!empty($agency?->phone) && !empty($agency?->email_contact)) &nbsp;|&nbsp; @endif
+      @if(!empty($agency?->email_contact)){{ $agency->email_contact }}@endif
     </td>
   </tr>
 </table>
@@ -180,7 +186,7 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   <tr>
     <td>
       <div class="doc-title">DEVIS / FACTURE PRO FORMA</div>
-      <div class="doc-sub">N° {{ $numero }} &nbsp;·&nbsp; {{ \Carbon\Carbon::parse($dateDoc)->format('d/m/Y') }}</div>
+      <div class="doc-sub">N° {{ $numero }} du {{ \Carbon\Carbon::parse($dateDoc)->format('d/m/Y') }}</div>
     </td>
     <td style="text-align:right; vertical-align:top;">
       <span class="status-badge {{ $badgeClass }}">{{ $payLabel }}</span>
@@ -274,12 +280,12 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @if($passengers->count())
   <div class="section-title">Passagers ({{ $passengers->count() }})</div>
   <table class="data">
-    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Passeport</th><th>Sexe</th></tr></thead>
+    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Sexe</th></tr></thead>
     <tbody>
       @foreach($passengers as $i => $p)
       <tr>
         <td>{{ $i+1 }}</td><td>{{ $p->nom ?? '—' }}</td><td>{{ $p->prenom ?? '—' }}</td>
-        <td style="font-size:8.5px;">{{ $p->passport ?? '—' }}</td><td>{{ $p->sexe ?? '—' }}</td>
+        <td>{{ $p->sexe ?? '—' }}</td>
       </tr>
       @endforeach
     </tbody>
@@ -304,12 +310,12 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @if($passengers->count())
   <div class="section-title">Demandeurs ({{ $passengers->count() }})</div>
   <table class="data">
-    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Passeport</th></tr></thead>
+    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th></tr></thead>
     <tbody>
       @foreach($passengers as $i => $p)
       <tr>
         <td>{{ $i+1 }}</td><td>{{ $p->nom ?? '—' }}</td>
-        <td>{{ $p->prenom ?? '—' }}</td><td style="font-size:8.5px;">{{ $p->passport ?? '—' }}</td>
+        <td>{{ $p->prenom ?? '—' }}</td>
       </tr>
       @endforeach
     </tbody>
@@ -333,12 +339,12 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @if($passengers->count())
   <div class="section-title">Bénéficiaire(s)</div>
   <table class="data">
-    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Passeport</th></tr></thead>
+    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th></tr></thead>
     <tbody>
       @foreach($passengers as $i => $p)
       <tr>
         <td>{{ $i+1 }}</td><td>{{ $p->nom ?? '—' }}</td>
-        <td>{{ $p->prenom ?? '—' }}</td><td style="font-size:8.5px;">{{ $p->passport ?? '—' }}</td>
+        <td>{{ $p->prenom ?? '—' }}</td>
       </tr>
       @endforeach
     </tbody>
@@ -358,13 +364,12 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @if($participants->count())
   <div class="section-title">Participants ({{ $participants->count() }})</div>
   <table class="data">
-    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Âge</th><th>Passeport</th><th>Remarques</th></tr></thead>
+    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Âge</th></tr></thead>
     <tbody>
       @foreach($participants as $i => $p)
       <tr>
         <td>{{ $i+1 }}</td><td>{{ $p->nom ?? '—' }}</td><td>{{ $p->prenom ?? '—' }}</td>
-        <td>{{ $p->age ?? '—' }}</td><td style="font-size:8.5px;">{{ $p->passport ?? '—' }}</td>
-        <td style="font-size:8.5px; color:#666;">{{ $p->remarques ?? '' }}</td>
+        <td>{{ $p->age ?? '—' }}</td>
       </tr>
       @endforeach
     </tbody>
@@ -388,12 +393,12 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @if($type === 'evenement' && $participants->count())
   <div class="section-title">Participants ({{ $participants->count() }})</div>
   <table class="data">
-    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Âge</th><th>Passeport</th></tr></thead>
+    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Âge</th></tr></thead>
     <tbody>
       @foreach($participants as $i => $p)
       <tr>
         <td>{{ $i+1 }}</td><td>{{ $p->nom ?? '—' }}</td><td>{{ $p->prenom ?? '—' }}</td>
-        <td>{{ $p->age ?? '—' }}</td><td style="font-size:8.5px;">{{ $p->passport ?? '—' }}</td>
+        <td>{{ $p->age ?? '—' }}</td>
       </tr>
       @endforeach
     </tbody>
@@ -401,11 +406,6 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @endif
 @endif
 
-{{-- Notes --}}
-@if($reservation->notes)
-<div class="section-title">Notes</div>
-<div style="padding:6px 10px; background:#f8f9fc; border:1px solid #eee; font-size:9.5px; border-radius:2px; margin-bottom:8px;">{{ $reservation->notes }}</div>
-@endif
 
 {{-- Totaux --}}
 <table class="totals-wrap">
@@ -413,12 +413,18 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
     <td class="totals-spacer"></td>
     <td class="totals-box">
       <table class="totals-table">
-        @if($sous > 0 || $taxes > 0)
-        <tr><td class="lbl">Sous-total HT</td><td class="val">{{ number_format($sous, 0, ',', ' ') }} FCFA</td></tr>
-        <tr><td class="lbl">Taxes / Frais</td><td class="val">{{ number_format($taxes, 0, ',', ' ') }} FCFA</td></tr>
+        @if($tva > 0)
+        <tr>
+          <td class="lbl">Total hors TVA</td>
+          <td class="val">{{ number_format($total - $tva, 0, ',', ' ') }} FCFA</td>
+        </tr>
+        <tr>
+          <td class="lbl">TVA{{ $reservation->tva_taux ? ' ' . \App\Support\Tva::libelle($reservation->tva_taux) : '' }} sur les frais de service</td>
+          <td class="val">{{ number_format($tva, 0, ',', ' ') }} FCFA</td>
+        </tr>
         @endif
         <tr class="total-row">
-          <td class="lbl" style="font-weight:bold;">Total TTC</td>
+          <td class="lbl" style="font-weight:bold;">{{ $tva > 0 ? 'Total TTC' : 'Total' }}</td>
           <td class="val">{{ number_format($total, 0, ',', ' ') }} FCFA</td>
         </tr>
         @if($paid > 0)
@@ -443,11 +449,16 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   Les prestations seront confirmées après validation et, si applicable, versement d'un acompte.
 </div>
 
-{{-- Signature --}}
+{{-- Signature (cachet de l'agence s'il est enregistré) --}}
+@php $cachet = ($agency ?? null)?->cachetFilePath(); @endphp
 <div class="sig">
-  <strong>La Direction – Universal Tours</strong><br>
-  <span style="color:#aaa; font-size:9px;">Signature &amp; Cachet</span>
-  <div class="sig-line"></div>
+  <strong>La Direction – {{ $agencyName }}</strong><br>
+  @if($cachet)
+    <img src="{{ $cachet }}" alt="Cachet et signature" style="max-width:150px; max-height:80px; margin-top:4px;">
+  @else
+    <span style="color:#aaa; font-size:9px;">Signature &amp; Cachet</span>
+    <div class="sig-line"></div>
+  @endif
 </div>
 
 </div>
@@ -455,7 +466,7 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
 <div class="footer">
   <table class="footer-inner">
     <tr>
-      <td class="footer-left">Universal Tours SARL – NINEA 010321503</td>
+      <td class="footer-left">{{ $agencyName }}@if(!empty($agency?->legal_mentions)) – {{ $agency->legal_mentions }}@endif</td>
       <td class="footer-center">Merci pour votre confiance</td>
       <td class="footer-right">{{ $numero }}</td>
     </tr>

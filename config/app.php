@@ -57,6 +57,12 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    // Adresse(s) du proxy devant l'application (« * » derrière un hébergeur qui fait le https)
+    'trusted_proxies' => env('TRUSTED_PROXIES', ''),
+
+    // Adresse du site (liens envoyés par email aux clients et aux agences)
+    'frontend_url' => env('APP_FRONTEND_URL', 'http://localhost:5173'),
+
     'asset_url' => env('ASSET_URL'),
 
     /*

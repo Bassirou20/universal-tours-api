@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\FournisseurResource;
 use App\Models\Fournisseur;
 use Illuminate\Http\Request;
 
@@ -17,7 +18,14 @@ class FournisseurController extends Controller
     {
         $perPage = (int) $request->get('per_page', 10);
 
-        $q = Fournisseur::query()->orderByDesc('id');
+        // Ce que l'agence lui a acheté (dépenses au même nom de fournisseur)
+        $achats = fn ($sql) => \App\Models\Depense::withoutGlobalScopes()->selectRaw($sql)
+            ->whereColumn('depenses.agency_id', 'fournisseurs.agency_id')->whereColumn('depenses.fournisseur_nom', 'fournisseurs.nom');
+        $q = Fournisseur::query()->with(Fournisseur::AVEC_CREATEUR)->creePar($request->integer('cree_par') ?: null)->select('fournisseurs.*')
+            ->selectSub($achats('count(*)'), 'nb_achats')
+            ->selectSub($achats('coalesce(sum(montant), 0)'), 'total_achats')
+            ->selectSub($achats("coalesce(sum(case when statut = 'en_attente' then montant else 0 end), 0)"), 'a_regler')
+            ->orderBy('nom');
 
         if ($search = $request->get('search')) {
             $q->where(function ($qq) use ($search) {
@@ -27,7 +35,13 @@ class FournisseurController extends Controller
             });
         }
 
-        return $q->paginate($perPage);
+        $page = $q->paginate($perPage);
+
+        // Transform in-place : conserve la forme paginator native, masque les
+        // colonnes internes (le modèle est en guarded=['id'] → tout sérialisait).
+        $page->getCollection()->transform(fn (Fournisseur $f) => new FournisseurResource($f));
+
+        return $page;
     }
 
     /**
@@ -41,8 +55,9 @@ class FournisseurController extends Controller
         // Validation des données entrées
         $validatedData = $request->validate([
             'nom' => 'required|string|max:255',
-            'email' => 'required|email|unique:fournisseurs,email', // Vérifie l'unicité de l'email
-            'telephone' => 'nullable|string|max:15',
+            // Email facultatif, unique seulement dans l'agence
+            'email' => ['nullable', 'email', 'max:255', \Illuminate\Validation\Rule::unique('fournisseurs', 'email')->where('agency_id', tenant_id())],
+            'telephone' => 'nullable|string|max:30',
             'site_web' => 'nullable|string|max:255',
             'description' => 'nullable|string',
         ]);
@@ -53,7 +68,7 @@ class FournisseurController extends Controller
         // Retourne une réponse avec le fournisseur créé
         return response()->json([
             'message' => 'Fournisseur créé avec succès',
-            'fournisseur' => $fournisseur
+            'fournisseur' => new FournisseurResource($fournisseur)
         ], 201);
     }
 
@@ -66,7 +81,7 @@ class FournisseurController extends Controller
     public function show(Fournisseur $fournisseur)
     {
         // Retourne les informations du fournisseur
-        return response()->json($fournisseur);
+        return response()->json(new FournisseurResource($fournisseur->load(Fournisseur::AVEC_CREATEUR)));
     }
 
     /**
@@ -81,8 +96,8 @@ class FournisseurController extends Controller
         // Validation des données entrées
         $validatedData = $request->validate([
             'nom' => 'required|string|max:255',
-            'email' => 'required|email|unique:fournisseurs,email,' . $fournisseur->id, // Ignorer l'email du fournisseur actuel
-            'telephone' => 'nullable|string|max:15',
+            'email' => ['nullable', 'email', 'max:255', \Illuminate\Validation\Rule::unique('fournisseurs', 'email')->where('agency_id', tenant_id())->ignore($fournisseur->id)],
+            'telephone' => 'nullable|string|max:30',
             'site_web' => 'nullable|string|max:255',
             'description' => 'nullable|string',
         ]);
@@ -93,7 +108,7 @@ class FournisseurController extends Controller
         // Retourner la réponse avec le fournisseur mis à jour
         return response()->json([
             'message' => 'Fournisseur mis à jour avec succès',
-            'fournisseur' => $fournisseur
+            'fournisseur' => new FournisseurResource($fournisseur)
         ], 200);
     }
 

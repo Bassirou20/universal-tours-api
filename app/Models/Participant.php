@@ -2,15 +2,17 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToAgency;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Participant extends Model
 {
-    use HasFactory,SoftDeletes;
+    use HasFactory, SoftDeletes, BelongsToAgency;
 
      protected $fillable = [
+        'agency_id',
         'nom',
         'prenom',
         'age',

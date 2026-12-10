@@ -14,13 +14,48 @@ class Kernel extends HttpKernel
      * @var array<int, class-string|string>
      */
     protected $middleware = [
+        // Le travail « après la réponse » (e-mails de bienvenue, alertes) part une fois la page servie
+        \Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks::class,
         // \App\Http\Middleware\TrustHosts::class,
         \App\Http\Middleware\TrustProxies::class,
+        \App\Http\Middleware\EntetesSecurite::class,
         \Illuminate\Http\Middleware\HandleCors::class,
         \App\Http\Middleware\PreventRequestsDuringMaintenance::class,
         \Illuminate\Foundation\Http\Middleware\ValidatePostSize::class,
         \App\Http\Middleware\TrimStrings::class,
         \Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull::class,
+    ];
+
+    /**
+     * The priority-sorted list of middleware.
+     *
+     * Force le middleware `tenant` (SetTenantContext) à s'exécuter AVANT
+     * SubstituteBindings (route-model binding). Sans cela, Laravel résout les
+     * modèles type-hintés (ex. `show(Client $client)`) AVANT que l'agence
+     * courante ne soit définie → le Global Scope d'agence n'est pas appliqué
+     * → faille IDOR cross-tenant. L'ordre garanti ici est :
+     *   auth → tenant → SubstituteBindings → subscription → role → controller.
+     *
+     * @var array<int, class-string>
+     */
+    protected $middlewarePriority = [
+        \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
+        \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
+        // ⬇️ tenant AVANT le binding : sécurise le route-model binding multi-tenant.
+        \App\Http\Middleware\SetTenantContext::class,
+        \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        \App\Http\Middleware\EnsureSubscriptionActive::class,
+        \App\Http\Middleware\EnsureEmailVerified::class,
+        // Gating par formule (modules premium) — après tenant, avant role.
+        \App\Http\Middleware\EnsurePlanFeature::class,
+        \App\Http\Middleware\RoleMiddleware::class,
+        \Illuminate\Auth\Middleware\Authorize::class,
     ];
 
     /**
@@ -63,9 +98,22 @@ class Kernel extends HttpKernel
         'precognitive' => \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
         'signed' => \App\Http\Middleware\ValidateSignature::class,
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        'lien.suivi' => \App\Http\Middleware\ResoudreLienSuivi::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
 
 
-         'role' => \App\Http\Middleware\RoleMiddleware::class, 
+         'role' => \App\Http\Middleware\RoleMiddleware::class,
+
+         // Multi-tenancy : définit l'agence courante après auth:sanctum
+         'tenant' => \App\Http\Middleware\SetTenantContext::class,
+
+         // Abonnement : bloque les mutations quand l'essai gratuit est expiré
+         'subscription' => \App\Http\Middleware\EnsureSubscriptionActive::class,
+
+         // Email vérifié : bloque les mutations tant que l'email n'est pas confirmé
+         'verified.email' => \App\Http\Middleware\EnsureEmailVerified::class,
+
+         // Formule : bloque l'accès aux modules premium hors formule
+         'plan' => \App\Http\Middleware\EnsurePlanFeature::class,
     ];
 }

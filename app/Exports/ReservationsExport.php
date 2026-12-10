@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\Reservation;
+use App\Support\ReservationFilters;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
@@ -33,36 +34,15 @@ class ReservationsExport implements
                 'flightDetails',
                 'assuranceDetails',
                 'evisaDetails',
+                'hotelDetails',
+                'carDetails',
                 'factures.paiements',
             ])
-            ->orderByDesc('created_at');
+            ->select('reservations.*')
+            ->orderByDesc('reservations.created_at');
 
-        if ($this->request->filled('type')) {
-            $query->where('type', $this->request->get('type'));
-        }
-        if ($this->request->filled('statut')) {
-            $query->where('statut', $this->request->get('statut'));
-        }
-        if ($this->request->filled('month')) {
-            try {
-                $start = Carbon::createFromFormat('Y-m', $this->request->get('month'))->startOfMonth();
-                $end   = Carbon::createFromFormat('Y-m', $this->request->get('month'))->endOfMonth();
-                $query->whereBetween('created_at', [$start, $end]);
-            } catch (\Exception) {}
-        }
-        if ($this->request->filled('search')) {
-            $term = trim($this->request->get('search'));
-            $query->where(function ($q) use ($term) {
-                $q->where('reference', 'like', "%{$term}%")
-                  ->orWhere('id', $term)
-                  ->orWhereHas('client', fn($qc) => $qc->withTrashed()
-                      ->where('nom', 'like', "%{$term}%")
-                      ->orWhere('prenom', 'like', "%{$term}%")
-                      ->orWhere('telephone', 'like', "%{$term}%")
-                      ->orWhere('email', 'like', "%{$term}%")
-                  );
-            });
-        }
+        // Mêmes filtres que la liste affichée (statut, impayées, recherche…)
+        ReservationFilters::apply($query, $this->request);
 
         return $query;
     }
@@ -78,11 +58,11 @@ class ReservationsExport implements
             'Téléphone',
             'Email',
             'Nb personnes',
-            'Sous-total (FCFA)',
-            'Taxes (FCFA)',
-            'Total (FCFA)',
+            "Prix d'achat (FCFA)",
+            "Frais de l'agence (FCFA)",
+            'Prix de vente (FCFA)',
             'Payé (FCFA)',
-            'Reste (FCFA)',
+            'Reste à payer (FCFA)',
             'Produit / Forfait',
             'Détails',
             'Notes',
@@ -113,17 +93,12 @@ class ReservationsExport implements
         ];
         $statutLabel = $statutLabels[$r->statut] ?? ucfirst($r->statut ?? '');
 
-        // Paiements depuis les factures
-        $factures  = $r->factures ?? collect();
-        $totalPaid = 0;
-        foreach ($factures as $f) {
-            if ($f->statut !== 'annulee') {
-                $totalPaid += $f->paiements->where('statut', 'recu')->sum('montant');
-            }
-        }
+        // Même règle que l'application : seules les factures émises comptent (ni annulées ni
+        // en brouillon) ; l'argent reçu, remboursements déduits ; sans facture, rien n'est dû
+        $factures  = ($r->factures ?? collect())->reject(fn ($f) => in_array($f->statut, \App\Support\FactureFilters::INACTIVES, true));
         $total     = (float) ($r->montant_total ?? 0);
-        $totalPaid = min($totalPaid, $total);
-        $remaining = max(0, $total - $totalPaid);
+        $totalPaid = (float) $factures->sum(fn ($f) => $f->paiements->where('statut', 'recu')->sum('montant'));
+        $remaining = $factures->isEmpty() ? 0.0 : max(0, (float) $factures->sum('montant_total') - $totalPaid);
 
         // Produit / forfait
         $produitLabel = $r->produit?->nom ?? $r->forfait?->nom ?? '';
@@ -133,24 +108,37 @@ class ReservationsExport implements
         if ($r->type === 'billet_avion' && $r->flightDetails) {
             $fd = $r->flightDetails;
             $parts = array_filter([
-                $fd->ville_depart && $fd->ville_arrivee ? "{$fd->ville_depart} → {$fd->ville_arrivee}" : null,
+                $fd->ville_depart && $fd->ville_arrivee ? "{$fd->ville_depart} - {$fd->ville_arrivee}" : null,
                 $fd->compagnie,
                 $fd->pnr ? "PNR: {$fd->pnr}" : null,
             ]);
-            $details = implode(' · ', $parts);
+            $details = implode(', ', $parts);
         } elseif ($r->type === 'evisa' && $r->evisaDetails) {
             $ev = $r->evisaDetails;
-            $details = implode(' · ', array_filter([
+            $details = implode(', ', array_filter([
                 $ev->pays_destination,
                 $ev->type_visa,
                 $ev->date_voyage ? Carbon::parse($ev->date_voyage)->format('d/m/Y') : null,
             ]));
+        } elseif ($r->type === 'hotel' && $r->hotelDetails) {
+            $h = $r->hotelDetails;
+            $details = implode(', ', array_filter([
+                $h->etablissement,
+                $h->date_arrivee ? Carbon::parse($h->date_arrivee)->format('d/m/Y') . ($h->date_depart ? ' au ' . Carbon::parse($h->date_depart)->format('d/m/Y') : '') : null,
+                $h->nb_chambres ? $h->nb_chambres . ' chambre(s)' : null,
+            ]));
+        } elseif ($r->type === 'voiture' && $r->carDetails) {
+            $c = $r->carDetails;
+            $details = implode(', ', array_filter([
+                $c->vehicule,
+                $c->date_prise ? Carbon::parse($c->date_prise)->format('d/m/Y') . ($c->date_restitution ? ' au ' . Carbon::parse($c->date_restitution)->format('d/m/Y') : '') : null,
+            ]));
         } elseif ($r->type === 'assurance' && $r->assuranceDetails) {
             $as = $r->assuranceDetails;
-            $details = implode(' · ', array_filter([
+            $details = implode(', ', array_filter([
                 $as->libelle,
                 $as->date_debut ? Carbon::parse($as->date_debut)->format('d/m/Y') : null,
-                $as->date_fin   ? '→ ' . Carbon::parse($as->date_fin)->format('d/m/Y') : null,
+                $as->date_fin   ? 'au ' . Carbon::parse($as->date_fin)->format('d/m/Y') : null,
             ]));
         }
 
@@ -185,11 +173,11 @@ class ReservationsExport implements
             'F' => 16,  // Téléphone
             'G' => 26,  // Email
             'H' => 12,  // Nb personnes
-            'I' => 18,  // Sous-total
-            'J' => 16,  // Taxes
-            'K' => 18,  // Total
+            'I' => 18,  // Prix d'achat
+            'J' => 18,  // Frais de l'agence
+            'K' => 18,  // Prix de vente
             'L' => 16,  // Payé
-            'M' => 16,  // Reste
+            'M' => 18,  // Reste à payer
             'N' => 22,  // Produit
             'O' => 36,  // Détails
             'P' => 30,  // Notes

@@ -14,6 +14,14 @@ class TrustProxies extends Middleware
      */
     protected $proxies;
 
+    /** Le serveur frontal (proxy, hébergeur) qui transmet l'adresse du visiteur et le https. */
+    protected function proxies()
+    {
+        $p = (string) config('app.trusted_proxies');
+
+        return $p === '*' ? '*' : ($p !== '' ? array_map('trim', explode(',', $p)) : $this->proxies);
+    }
+
     /**
      * The headers that should be used to detect proxies.
      *

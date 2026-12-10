@@ -2,14 +2,16 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToAgency;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Forfait extends Model
 {
-    use HasFactory, LogsActivity;
+    use HasFactory, LogsActivity, BelongsToAgency;
      protected $fillable = [
+        'agency_id',
         'nom',
         'description',
         'prix',         // nullable: pour solo/couple

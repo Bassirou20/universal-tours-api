@@ -152,8 +152,48 @@
 
 @php
     $reservation  = $facture->reservation ?? null;
-    $client       = $reservation?->client ?? null;
+    $visa         = $facture->demandeVisa ?? null;
+    $inscription  = $facture->inscription ?? null;
+    $client       = $reservation?->client ?? $visa?->client ?? $inscription?->client ?? null;
     $participants = $reservation?->participants ?? collect();
+    // Facture d'un dossier : une ligne par achat, le client du dossier
+    $lignesDossier = $lignesDossier ?? null;
+    $echeances     = $echeances ?? [];
+    $dossierClient = $lignesDossier !== null ? $facture->dossier : null;
+    if ($dossierClient) {
+        $client = $dossierClient->client ?? $client;
+    }
+    if ($visa && $participants->isEmpty()) {
+        // Demande de visa : les demandeurs tiennent lieu de participants
+        $participants = $visa->demandeurs->map(fn ($d) => (object) [
+            'nom'       => $d->nom,
+            'prenom'    => $d->prenom,
+            'age'       => $d->date_naissance ? $d->date_naissance->age : null,
+            'passport'  => $d->passeport_numero,
+            'role'      => 'demandeur',
+            'remarques' => null,
+        ]);
+    }
+
+    if ($inscription && $participants->isEmpty()) {
+        $participants = $inscription->voyageurs->map(fn ($v) => (object) [
+            'nom'       => $v->nom,
+            'prenom'    => $v->prenom,
+            'age'       => $v->date_naissance ? $v->date_naissance->age : null,
+            'passport'  => $v->passeport_numero,
+            'role'      => 'participant',
+            'remarques' => null,
+        ]);
+    }
+    // Voyage : le détail des tarifs convenus, puis la remise. Après une annulation, la
+    // facture ne porte plus que la pénalité.
+    $lignesVoyage = collect();
+    if ($inscription && $inscription->statut === 'inscrit') {
+        $lignesVoyage = $inscription->lignes->map(fn ($l) => (object) ['libelle' => $l->libelle, 'pu' => (float) $l->prix_unitaire, 'qte' => $l->quantite, 'total' => $l->prix_unitaire * $l->quantite]);
+        if ($inscription->remise > 0) {
+            $lignesVoyage->push((object) ['libelle' => 'Remise', 'pu' => -$inscription->remise, 'qte' => 1, 'total' => -$inscription->remise]);
+        }
+    }
 
     $pay          = $pay ?? null;
     $percentPaid  = (int) ($pay['percent'] ?? 0);
@@ -161,31 +201,52 @@
     $total     = (float) ($facture->montant_total ?? $facture->montant_ttc ?? $facture->total ?? 0);
     $sousTotal = (float) ($facture->montant_sous_total ?? $facture->montant_ht ?? $total);
     $taxes     = (float) ($facture->montant_taxes ?? $facture->montant_tva ?? 0);
+    // Document remis au client : un seul montant (le total), aucune décomposition
+    // prix d'achat / frais, ni passeport ni remarque interne.
+    $sousTotal   = $total;
+    $penaliteSeule = ($facture->nature ?? 'dossier') === 'penalite';
+    // TVA de l'agence (sur ses frais, ajoutée au prix) : les lignes sont hors TVA, puis TVA et TTC
+    $tva     = $penaliteSeule ? 0.0 : (float) ($facture->montant_tva ?? 0);
+    $horsTva = $total - $tva;
+    if ($tva > 0) {
+        $sousTotal = $horsTva;
+    }
+    if ($penaliteSeule) {
+        $lignesVoyage = collect();
+    }
     $paid      = (float) ($pay['paid'] ?? 0);
     $remaining = (float) ($pay['remaining'] ?? 0);
 
-    $statut = strtolower((string) ($facture->statut ?? ''));
-    $statusClass = match($statut) {
-        'payee', 'paye'                  => 'status-paid',
-        'partielle','paye_partiellement' => 'status-partial',
-        'impayee', 'emis'               => 'status-unpaid',
-        default                          => 'status-draft',
+    // L'état vient de l'argent reçu, pas d'un libellé enregistré
+    [$statusClass, $statusLabel] = match (true) {
+        $facture->statut === 'annule'    => ['status-draft', 'ANNULÉE'],
+        $facture->statut === 'brouillon' => ['status-draft', 'BROUILLON'],
+        $total - $paid <= 0.5            => ['status-paid', 'PAYÉE'],
+        $paid > 0.5                      => ['status-partial', 'PARTIELLEMENT PAYÉE'],
+        default                          => ['status-unpaid', 'À RÉGLER'],
     };
-    $statusLabel = match($statut) {
-        'payee', 'paye'                  => 'PAYÉE',
-        'partielle','paye_partiellement' => 'PARTIELLE',
-        'impayee'                        => 'IMPAYÉE',
-        'emis'                           => 'ÉMISE',
-        'brouillon'                      => 'BROUILLON',
-        'annule'                         => 'ANNULÉE',
-        default                          => strtoupper($statut),
-    };
+    $echeance = $facture->due_date ? \Carbon\Carbon::parse($facture->due_date)->format('d/m/Y') : 'Règlement immédiat';
 
-    $reservationRef  = $reservation?->reference ?? '—';
-    $reservationType = $reservation?->type_label ?? ($reservation?->type ?? '—');
+    $reservationRef  = $reservation?->reference ?? $visa?->reference ?? $inscription?->reference ?? '—';
+    $reservationType = $reservation?->type_label ?? ($reservation?->type ?? ($visa ? 'Demande de visa' : ($inscription ? ($inscription->depart?->voyage?->categorie ?? 'Voyage') : '—')));
     $produitNom      = $reservation?->produit?->nom ?? null;
     $forfaitNom      = $reservation?->forfait?->nom ?? null;
-    $description     = implode(' · ', array_filter([$reservationType, $produitNom, $forfaitNom]));
+    $visaLibelle     = $visa
+        ? trim('Visa ' . str_replace('_', ' ', (string) $visa->type_visa)) . ', ' . $visa->pays_destination
+        : null;
+    $description     = implode(', ', array_filter([$visa ? $visaLibelle : $reservationType, $inscription?->intitule(), $inscription && $inscription->statut === 'annulee' ? "Pénalité d'annulation" : null, $produitNom, $forfaitNom]));
+    if ($penaliteSeule) {
+        $description = 'Pénalité : ' . $description;
+    }
+    if ($dossierClient) {
+        $reservationRef  = $dossierClient->reference ?: $facture->numero;
+        $reservationType = 'Dossier' . ($dossierClient->titre ? ', ' . $dossierClient->titre : '');
+        $description     = '';
+    }
+
+    // Ligne de facture : prix par demandeur × nombre de demandeurs pour un visa
+    $ligneQte  = $visa && ! $penaliteSeule ? max(1, $visa->demandeurs->count()) : 1;
+    $lignePU   = round($sousTotal / $ligneQte, 2);
 
     $dateFacture = $facture->date_facture
         ? \Carbon\Carbon::parse($facture->date_facture)->format('d/m/Y')
@@ -197,6 +258,7 @@
 
     $hasParticipants = $participants->isNotEmpty();
 
+    if (! function_exists('roleBadgeClass')) {
     function roleBadgeClass(string $role): string {
         return match(strtolower($role)) {
             'adult', 'adulte'                   => 'role-adult',
@@ -205,6 +267,8 @@
             default                             => 'role-default',
         };
     }
+    }
+    if (! function_exists('roleLabel')) {
     function roleLabel(string $role): string {
         return match(strtolower($role)) {
             'adult', 'adulte'       => 'Adulte',
@@ -215,28 +279,49 @@
             default                 => ucfirst($role) ?: 'Participant',
         };
     }
+    }
 @endphp
 
-<div class="top-bar"></div>
+@php
+    // Variables agence (re-déclarées ici car Blade les évalue avant le bloc HEADER ci-dessous).
+    // Le bloc HEADER les redéfinira mais on a besoin de la couleur tout de suite pour la top-bar.
+    $_topAgencyColor = $agency->primary_color ?? '#052468';
+@endphp
+<div class="top-bar" style="background: {{ $_topAgencyColor }};"></div>
 
 <div class="page-wrap">
 
-    {{-- ── HEADER ── --}}
+    {{-- ── HEADER (personnalisé par agence) ── --}}
+    @php
+        // Uniquement les informations de l'agence émettrice : un champ vide
+        // n'est pas affiché (plus de valeurs Universal Tours par défaut).
+        $agencyName    = $agency->name           ?? '';
+        $agencyAddress = $agency->address        ?? '';
+        $agencyPhone   = $agency->phone          ?? '';
+        $agencyEmail   = $agency->email_contact  ?? '';
+        $agencyLegal   = $agency->legal_mentions ?? '';
+        $agencyColor   = $agency->primary_color  ?? '#052468';
+        $payMethods    = $agency?->paymentMethods() ?? [];
+    @endphp
+
     <table class="header-table">
         <tr>
             <td class="header-logo-cell">
                 @if($logoPath && file_exists($logoPath))
-                    <img src="{{ $logoPath }}" alt="Universal Tours">
+                    <img src="{{ $logoPath }}" alt="{{ $agencyName }}">
                 @else
-                    <div class="brand-fallback">UNIVERSAL TOURS</div>
+                    <div class="brand-fallback" style="color: {{ $agencyColor }};">{{ strtoupper($agencyName) }}</div>
                 @endif
             </td>
             <td class="header-company-cell">
-                <span class="company-name">UNIVERSAL TOURS SARL</span>
-                Villa n°D40, Cité BCEAO – Nord Foire – Dakar, Sénégal<br>
-                NINEA : 010321503 &nbsp;|&nbsp; RC : SN.DKR.2023 B.22726<br>
-                Tél : +221 77 579 96 01 &nbsp;|&nbsp; universaltoursn@gmail.com<br>
-                Rib : SN04801007119035000143 – Banque Agricole
+                <span class="company-name" style="color: {{ $agencyColor }};">{{ strtoupper($agencyName) }}</span>
+                @if($agencyAddress){{ $agencyAddress }}<br>@endif
+                @if($agencyPhone || $agencyEmail)
+                    @if($agencyPhone)Tél : {{ $agencyPhone }}@endif
+                    @if($agencyPhone && $agencyEmail) &nbsp;|&nbsp; @endif
+                    @if($agencyEmail){{ $agencyEmail }}@endif<br>
+                @endif
+                @if($agencyLegal){{ $agencyLegal }}<br>@endif
             </td>
         </tr>
     </table>
@@ -262,7 +347,7 @@
             <td class="info-box">
                 <div class="info-box-label">Informations facture</div>
                 <div class="info-line"><strong>Date :</strong> {{ $dateFacture }}</div>
-                <div class="info-line"><strong>Échéance :</strong> Règlement immédiat</div>
+                <div class="info-line"><strong>Échéance :</strong> {{ $echeance }}</div>
                 <div class="info-line"><strong>Référence :</strong> {{ $reservationRef }}</div>
                 @if($reservationType !== '—')
                     <div class="info-line"><strong>Type :</strong> {{ $reservationType }}</div>
@@ -303,28 +388,51 @@
                 <th>Description</th>
                 <th class="right" style="width:18%">Prix unitaire</th>
                 <th class="center" style="width:8%">Qté</th>
-                <th class="right" style="width:18%">Total HT</th>
+                <th class="right" style="width:18%">Total</th>
             </tr>
         </thead>
         <tbody>
+            @if($lignesDossier !== null)
+            @foreach($lignesDossier as $l)
+            <tr>
+                <td class="bold">{{ $l['reference'] }}</td>
+                <td>{{ $l['libelle'] }}</td>
+                <td class="right">{{ number_format($l['montant'] - ($l['tva'] ?? 0), 0, ',', ' ') }} FCFA</td>
+                <td class="center">1</td>
+                <td class="right bold">{{ number_format($l['montant'] - ($l['tva'] ?? 0), 0, ',', ' ') }} FCFA</td>
+            </tr>
+            @endforeach
+            @else
+            @foreach($lignesVoyage as $k => $l)
+            <tr>
+                <td class="bold">{{ $k === 0 ? $reservationRef : '' }}</td>
+                <td>@if($k === 0){{ $description }}<br>@endif{{ $l->libelle }}</td>
+                <td class="right">{{ number_format($l->pu, 0, ',', ' ') }} FCFA</td>
+                <td class="center">{{ $l->qte }}</td>
+                <td class="right bold">{{ number_format($l->total, 0, ',', ' ') }} FCFA</td>
+            </tr>
+            @endforeach
+            @if($lignesVoyage->isEmpty())
             <tr>
                 <td class="bold">{{ $reservationRef }}</td>
                 <td>
                     {{ $description ?: $reservationType }}
                     @if($hasParticipants)
-                        <br><span style="font-size:8.5px; color:#777;">{{ $participants->count() }} participant(s)</span>
+                        <br><span style="font-size:8.5px; color:#777;">{{ $participants->count() }} {{ $visa ? 'demandeur(s)' : 'participant(s)' }}</span>
                     @endif
                 </td>
-                <td class="right">{{ number_format($sousTotal, 0, ',', ' ') }} FCFA</td>
-                <td class="center">1</td>
+                <td class="right">{{ number_format($lignePU, 0, ',', ' ') }} FCFA</td>
+                <td class="center">{{ $ligneQte }}</td>
                 <td class="right bold">{{ number_format($sousTotal, 0, ',', ' ') }} FCFA</td>
             </tr>
+            @endif
+            @endif
         </tbody>
     </table>
 
     {{-- ── PARTICIPANTS ── --}}
-    @if($hasParticipants)
-    <div class="section-title">Participants / Passagers</div>
+    @if($hasParticipants && $lignesDossier === null)
+    <div class="section-title">{{ $visa ? 'Demandeurs' : 'Participants / Passagers' }}</div>
     <table class="part-table">
         <thead>
             <tr>
@@ -332,9 +440,7 @@
                 <th style="width:25%">Nom</th>
                 <th style="width:22%">Prénom</th>
                 <th style="width:8%">Âge</th>
-                <th style="width:20%">Passeport</th>
                 <th style="width:12%">Rôle</th>
-                <th>Remarques</th>
             </tr>
         </thead>
         <tbody>
@@ -344,13 +450,11 @@
                 <td>{{ $p->nom ?? '—' }}</td>
                 <td>{{ $p->prenom ?? '—' }}</td>
                 <td>{{ $p->age ? $p->age . ' ans' : '—' }}</td>
-                <td style="font-family: monospace; font-size:8.5px;">{{ $p->passport ?? '—' }}</td>
                 <td>
                     <span class="role-badge {{ roleBadgeClass($p->role ?? '') }}">
                         {{ roleLabel($p->role ?? '') }}
                     </span>
                 </td>
-                <td style="color:#666; font-size:8.5px;">{{ $p->remarques ?? '' }}</td>
             </tr>
             @endforeach
         </tbody>
@@ -363,16 +467,18 @@
             <td class="totals-spacer"></td>
             <td class="totals-box">
                 <table class="totals-table">
+                    @if($tva > 0)
                     <tr>
-                        <td class="label">Sous-total HT</td>
-                        <td class="value">{{ number_format($sousTotal, 0, ',', ' ') }} FCFA</td>
+                        <td class="label">Total hors TVA</td>
+                        <td class="value">{{ number_format($horsTva, 0, ',', ' ') }} FCFA</td>
                     </tr>
                     <tr>
-                        <td class="label">TVA</td>
-                        <td class="value">{{ number_format($taxes, 0, ',', ' ') }} FCFA</td>
+                        <td class="label">TVA{{ $facture->tva_taux ? ' ' . \App\Support\Tva::libelle($facture->tva_taux) : '' }} sur les frais de service</td>
+                        <td class="value">{{ number_format($tva, 0, ',', ' ') }} FCFA</td>
                     </tr>
+                    @endif
                     <tr class="total-row">
-                        <td class="label" style="font-weight:bold; font-size:11px;">Total TTC</td>
+                        <td class="label" style="font-weight:bold; font-size:11px;">{{ $tva > 0 ? 'Total TTC' : 'Total' }}</td>
                         <td class="value" style="font-size:11px;">{{ number_format($total, 0, ',', ' ') }} FCFA</td>
                     </tr>
                     @if($pay && $paid > 0)
@@ -392,8 +498,35 @@
         </tr>
     </table>
 
+    {{-- ── ÉCHÉANCIER : paiement en plusieurs fois ── --}}
+    @if(count($echeances) > 0)
+    <div class="section-title">Échéancier</div>
+    <table class="main-table">
+        <thead>
+            <tr>
+                <th style="width:18%">Date</th>
+                <th>Échéance</th>
+                <th class="right" style="width:18%">Montant</th>
+                <th class="right" style="width:18%">Reste</th>
+                <th class="center" style="width:14%">État</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach($echeances as $e)
+            <tr>
+                <td>{{ \Carbon\Carbon::parse($e['date'])->format('d/m/Y') }}</td>
+                <td>{{ $e['libelle'] ?: 'Versement ' . $loop->iteration }}</td>
+                <td class="right">{{ number_format($e['montant'], 0, ',', ' ') }} FCFA</td>
+                <td class="right">{{ $e['reste'] > 0 ? number_format($e['reste'], 0, ',', ' ') . ' FCFA' : '' }}</td>
+                <td class="center">{{ ['payee' => 'Payée', 'partielle' => 'Entamée', 'a_venir' => 'À venir', 'en_retard' => 'En retard'][$e['etat']] ?? '' }}</td>
+            </tr>
+            @endforeach
+        </tbody>
+    </table>
+    @endif
+
     {{-- ── MODES DE PAIEMENT (uniquement si reste à payer) ── --}}
-    @if(($pay && $remaining > 0) || !$pay)
+    @if((($pay && $remaining > 0) || !$pay) && count($payMethods) > 0)
     <table style="width:100%; border-collapse:collapse; margin-top:10px; margin-bottom:8px;">
         <tr>
             <td style="border:1px solid #dde3ed; background:#f7f9fc; padding:9px 12px; border-radius:3px;">
@@ -401,22 +534,16 @@
                     MODES DE PAIEMENT ACCEPTÉS
                 </div>
                 <table style="width:100%; border-collapse:collapse; font-size:9px; color:#444;">
+                    @foreach(array_chunk($payMethods, 2, true) as $row)
                     <tr>
+                        @foreach($row as $label => $value)
                         <td style="width:50%; padding:2px 0;">
-                            <strong>📱 Wave / Orange Money</strong> : +221 77 579 96 01
+                            <strong>{{ $label }}</strong> : {{ $value }}
                         </td>
-                        <td style="width:50%; padding:2px 0;">
-                            <strong>🏦 Virement</strong> : SN04801007119035000143 (Banque Agricole)
-                        </td>
+                        @endforeach
+                        @if(count($row) < 2)<td style="width:50%;"></td>@endif
                     </tr>
-                    <tr>
-                        <td style="padding:2px 0;">
-                            <strong>💵 Espèces</strong> : au bureau (Cité BCEAO, Nord Foire)
-                        </td>
-                        <td style="padding:2px 0;">
-                            <strong>💬 WhatsApp</strong> : +221 77 579 96 01 (suivi paiement)
-                        </td>
-                    </tr>
+                    @endforeach
                 </table>
                 <div style="margin-top:6px; padding-top:5px; border-top:1px dashed #cbd5e0; font-size:8.5px; color:#666;">
                     Merci de mentionner la référence <strong>{{ $facture->numero }}</strong> lors de tout paiement.
@@ -426,18 +553,20 @@
     </table>
     @endif
 
-    {{-- ── SIGNATURE ── --}}
+    {{-- ── SIGNATURE (cachet de l'agence s'il est enregistré) ── --}}
+    @php $cachet = ($agency ?? null)?->cachetFilePath(); @endphp
     <table class="signature-table">
         <tr>
             <td style="vertical-align:bottom; font-size:9px; color:#666;">
-                @if($taxes == 0)
-                    <em>Exonéré de TVA – Art. 395 CGI Sénégal</em>
-                @endif
             </td>
             <td class="signature-cell">
                 <div class="signature-box">
                     La Direction<br>
-                    <span style="font-size:8.5px; color:#aaa;">Cachet &amp; Signature</span>
+                    @if($cachet)
+                        <img src="{{ $cachet }}" alt="Cachet et signature" style="max-width:150px; max-height:80px; margin-top:4px;">
+                    @else
+                        <span style="font-size:8.5px; color:#aaa;">Cachet &amp; Signature</span>
+                    @endif
                 </div>
             </td>
         </tr>
@@ -445,26 +574,34 @@
 
 </div>
 
-{{-- ── FOOTER FIXE ── --}}
-<div class="footer">
-    <table class="footer-inner">
-        <tr>
-            <td class="footer-left" style="width:34%;">
-                <strong style="color:#fff;">UNIVERSAL TOURS SARL</strong><br>
-                Villa n°D40, Cité BCEAO – Nord Foire – Dakar, Sénégal<br>
-                NINEA : 010321503 &nbsp;|&nbsp; RC : SN.DKR.2023 B.22726
-            </td>
-            <td class="footer-center" style="width:34%;">
-                Tél / WhatsApp : +221 77 579 96 01<br>
-                universaltoursn@gmail.com
-            </td>
-            <td class="footer-right" style="width:32%;">
-                Banque Agricole<br>
-                RIB : SN04801007119035000143<br>
-                {{ $facture->numero }}
-            </td>
-        </tr>
-    </table>
+{{-- ── FOOTER FIXE (personnalisé par agence) ── --}}
+<div class="footer" style="background: {{ $agencyColor ?? '#052468' }};">
+    @if(!empty($agency?->invoice_footer))
+        {{-- L'agence a défini un footer personnalisé → on l'utilise tel quel --}}
+        <div style="color:#fff; text-align:center; padding: 6px 0; font-size:9.5px; line-height:1.5;">
+            {!! nl2br(e($agency->invoice_footer)) !!}
+        </div>
+    @else
+        {{-- Footer par défaut basé sur les infos de l'agence --}}
+        <table class="footer-inner">
+            <tr>
+                <td class="footer-left" style="width:50%;">
+                    <strong style="color:#fff;">{{ strtoupper($agencyName) }}</strong><br>
+                    {{ $agencyAddress }}
+                    @if($agencyLegal)<br>{{ $agencyLegal }}@endif
+                </td>
+                <td class="footer-right" style="width:50%; text-align:right;">
+                    @if($agencyPhone)
+                        Tél : {{ $agencyPhone }}<br>
+                    @endif
+                    @if($agencyEmail)
+                        {{ $agencyEmail }}<br>
+                    @endif
+                    Facture {{ $facture->numero }}
+                </td>
+            </tr>
+        </table>
+    @endif
 </div>
 
 </body>

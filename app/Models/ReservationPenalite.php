@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\BelongsToAgency;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ReservationPenalite extends Model
 {
-    use HasFactory;
+    use HasFactory, BelongsToAgency;
 
     protected $table = 'reservation_penalites';
 
@@ -24,6 +25,7 @@ class ReservationPenalite extends Model
     const TRAITEMENT_RETENU_PAIEMENT = 'retenu_paiement';
 
     protected $fillable = [
+        'agency_id',
         'reservation_id',
         'imposed_by_user_id',
         'avoir_id',

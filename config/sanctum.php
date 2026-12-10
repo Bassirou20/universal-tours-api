@@ -46,7 +46,9 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Une connexion dure 30 jours au plus, et s'arrête après 14 jours sans usage
+    'expiration' => (int) env('SANCTUM_EXPIRATION', 60 * 24 * 30),
+    'inactivite_jours' => (int) env('SANCTUM_INACTIVITE_JOURS', 14),
 
     /*
     |--------------------------------------------------------------------------

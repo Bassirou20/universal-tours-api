@@ -51,17 +51,17 @@ class AccessRequestController extends Controller
         // Incrémente le compteur de rate-limit
         Cache::put($key, $count + 1, now()->addMinutes(10));
 
-        // 🔔 Notifie tous les admins
         $fullName = trim(($req->prenom ?? '') . ' ' . $req->nom) ?: $req->email;
         $bodyParts = ["Email : {$req->email}"];
         if ($req->telephone) $bodyParts[] = "Tél : {$req->telephone}";
         if ($req->societe)   $bodyParts[] = "Société : {$req->societe}";
 
-        NotificationService::notifyAdmins(
+        // Demande d'un prospect (formulaire public, hors agence) : pour l'équipe plateforme
+        NotificationService::notifySuperAdmins(
             type:  'access_request',
-            title: "Nouvelle demande d'accès · {$fullName}",
-            body:  implode(' · ', $bodyParts),
-            url:   "/access-requests",
+            title: "Nouvelle demande d'accès, {$fullName}",
+            body:  implode(', ', $bodyParts),
+            url:   null,
             data:  ['access_request_id' => $req->id, 'email' => $req->email],
         );
 

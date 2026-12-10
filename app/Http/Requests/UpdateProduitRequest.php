@@ -22,7 +22,7 @@ class UpdateProduitRequest extends FormRequest
 
             // si tu gardes ces champs en DB / API:
             'devise' => ['sometimes', 'nullable', 'string', 'max:10'],
-            'actif' => ['sometimes', Rule::in([0,1])],
+            'actif' => ['sometimes', 'boolean'],
         ];
     }
 }

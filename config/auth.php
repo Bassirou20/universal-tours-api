@@ -112,4 +112,22 @@ return [
 
     'password_timeout' => 10800,
 
+    /*
+    |--------------------------------------------------------------------------
+    | Vérification d'email obligatoire
+    |--------------------------------------------------------------------------
+    |
+    | Quand activé, le middleware EnsureEmailVerified bloque les MUTATIONS
+    | (POST/PUT/PATCH/DELETE) tant que l'utilisateur n'a pas vérifié son email.
+    | La consultation (GET) et les endpoints « compte » (logout, profil, renvoi
+    | du lien) restent accessibles afin que le frontend affiche un bandeau.
+    |
+    | Désactivé dans l'environnement de test (voir phpunit.xml) pour ne pas
+    | imposer la vérification à toute la suite ; un test dédié l'active
+    | explicitement pour valider le comportement.
+    |
+    */
+
+    'enforce_email_verification' => (bool) env('ENFORCE_EMAIL_VERIFICATION', true),
+
 ];

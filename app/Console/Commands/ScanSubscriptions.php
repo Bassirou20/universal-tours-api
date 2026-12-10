@@ -1,0 +1,116 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Agency;
+use App\Models\Notification;
+use App\Services\NotificationService;
+use Illuminate\Console\Command;
+
+/**
+ * Cycle de vie des abonnements plateforme (flux agence → SaaS).
+ *
+ * Exécutée quotidiennement, elle :
+ *  1. Rappelle aux agences actives dont l'échéance approche (J-{reminder_days})
+ *     de renouveler.
+ *  2. Rétrograde active → past_due quand l'échéance est dépassée.
+ *  3. Rétrograde past_due → suspended après {grace_days} jours de retard.
+ *
+ * Ne touche JAMAIS aux agences en essai (trial) : leur expiration est gérée
+ * par EnsureSubscriptionActive (lecture seule). Ici on ne gère que le payant.
+ */
+class ScanSubscriptions extends Command
+{
+    protected $signature = 'subscriptions:scan {--dry-run : Affiche les actions sans les appliquer}';
+    protected $description = 'Rappels d\'échéance et rétrogradation des abonnements impayés (active → past_due → suspended)';
+
+    public function handle(): int
+    {
+        $dry        = (bool) $this->option('dry-run');
+        $reminder   = (int) config('billing.reminder_days', 3);
+        $grace      = (int) config('billing.grace_days', 7);
+        $now        = now();
+
+        $reminders = $downgraded = $suspended = 0;
+
+        // ── 1. Rappels J-{reminder} (agences actives, échéance proche) ──────────
+        $soon = Agency::where('status', Agency::STATUS_ACTIVE)
+            ->whereNotNull('next_billing_at')
+            ->whereBetween('next_billing_at', [$now, $now->copy()->addDays($reminder)])
+            ->get();
+
+        foreach ($soon as $agency) {
+            if ($this->alreadyNotified($agency->id, 'subscription_reminder', 20)) continue;
+            $this->line("Rappel échéance pour {$agency->slug} (le " . $agency->next_billing_at->format('d/m/Y') . ')');
+            if (! $dry) {
+                NotificationService::notifyAdmins(
+                    type:  'subscription_reminder',
+                    title: 'Échéance de votre abonnement',
+                    body:  'Votre abonnement arrive à échéance le ' . $agency->next_billing_at->format('d/m/Y') . '. Renouvelez pour éviter toute interruption.',
+                    url:   '/agency/abonnement',
+                    data:  ['next_billing_at' => $agency->next_billing_at->toIso8601String()],
+                    agencyId: $agency->id,
+                );
+            }
+            $reminders++;
+        }
+
+        // ── 2. active → past_due (échéance dépassée) ────────────────────────────
+        $overdue = Agency::where('status', Agency::STATUS_ACTIVE)
+            ->whereNotNull('next_billing_at')
+            ->where('next_billing_at', '<', $now)
+            ->get();
+
+        foreach ($overdue as $agency) {
+            $this->warn("Rétrogradation active vers past_due, {$agency->slug}");
+            if (! $dry) {
+                $agency->update(['status' => Agency::STATUS_PAST_DUE]);
+                NotificationService::notifyAdmins(
+                    type:  'subscription_past_due',
+                    title: 'Paiement en retard',
+                    body:  "Votre abonnement est échu depuis le " . $agency->next_billing_at->format('d/m/Y') . ". Régularisez sous {$grace} jours pour éviter la suspension.",
+                    url:   '/agency/abonnement',
+                    agencyId: $agency->id,
+                );
+            }
+            $downgraded++;
+        }
+
+        // ── 3. past_due → suspended (au-delà du délai de grâce) ──────────────────
+        $cutoff = $now->copy()->subDays($grace);
+        $toSuspend = Agency::where('status', Agency::STATUS_PAST_DUE)
+            ->whereNotNull('next_billing_at')
+            ->where('next_billing_at', '<', $cutoff)
+            ->get();
+
+        foreach ($toSuspend as $agency) {
+            $this->error("Suspension, past_due vers suspended, {$agency->slug}");
+            if (! $dry) {
+                $agency->update(['status' => Agency::STATUS_SUSPENDED]);
+                NotificationService::notifyAdmins(
+                    type:  'subscription_suspended',
+                    title: 'Compte suspendu',
+                    body:  "Faute de règlement, votre compte est suspendu. Renouvelez votre abonnement pour le réactiver.",
+                    url:   '/agency/abonnement',
+                    agencyId: $agency->id,
+                );
+            }
+            $suspended++;
+        }
+
+        $this->info("=== {$reminders} rappel(s), {$downgraded} past_due, {$suspended} suspension(s)" . ($dry ? ' [DRY-RUN]' : '') . '. ===');
+        return self::SUCCESS;
+    }
+
+    /**
+     * Évite de re-notifier la même agence pour un type donné dans les N dernières heures.
+     */
+    private function alreadyNotified(int $agencyId, string $type, int $hours): bool
+    {
+        return Notification::withoutGlobalScopes()
+            ->where('agency_id', $agencyId)
+            ->where('type', $type)
+            ->where('created_at', '>=', now()->subHours($hours))
+            ->exists();
+    }
+}

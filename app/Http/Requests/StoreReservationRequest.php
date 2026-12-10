@@ -17,10 +17,12 @@ class StoreReservationRequest extends FormRequest
     {
         return [
             /* ================= TYPE ================= */
-            'type' => 'required|in:billet_avion,hotel,voiture,evenement,forfait,assurance,evisa',
+            // Les visas et les voyages (excursions, circuits, Oumrah…) ont leur propre module.
+            'type' => 'required|in:billet_avion,hotel,voiture,assurance',
 
             /* ================= CLIENT ================= */
-            'client_id' => 'nullable|exists:clients,id',
+            // Multi-tenancy : le client doit appartenir à l'agence courante
+            'client_id' => ['nullable', existsInTenant('clients')],
 
             // Création client inline (si client_id absent)
             'client' => 'nullable|array',
@@ -36,8 +38,9 @@ class StoreReservationRequest extends FormRequest
              * - forfait requis pour forfait
              * - billet_avion : pas de produit_id (selon ton choix actuel)
              */
-            'produit_id' => 'nullable|exists:produits,id',
-            'forfait_id' => 'nullable|exists:forfaits,id',
+            // Multi-tenancy : produit et forfait scopés
+            'produit_id' => ['nullable', existsInTenant('produits')],
+            'forfait_id' => ['nullable', existsInTenant('forfaits')],
 
             /* ================= COMMUN ================= */
             'nombre_personnes' => 'required|integer|min:1',
@@ -57,11 +60,11 @@ class StoreReservationRequest extends FormRequest
 
             'passenger_is_client' => 'nullable|boolean',
 
-            'passenger_id' => 'nullable|exists:participants,id',
+            'passenger_id' => ['nullable', existsInTenant('participants')],
 
             'passenger' => 'nullable|array',
             'passenger.nom' => 'required_with:passenger|string|max:100',
-            'passenger.prenom' => 'required_with:passenger|string|max:100',
+            'passenger.prenom' => 'nullable|string|max:100',
             'passenger.telephone' => 'nullable|string|max:30',
             'passenger.email' => 'nullable|email|max:255',
 
@@ -95,6 +98,28 @@ class StoreReservationRequest extends FormRequest
             'evisa_details.type_visa'        => ['nullable', 'string', 'max:50'],
             'evisa_details.date_voyage'      => ['nullable', 'date'],
             'evisa_details.duree_sejour'     => ['nullable', 'string', 'max:100'],
+
+            // Hôtel : détails du séjour (dates obligatoires)
+            'hotel_details' => ['required_if:type,hotel', 'array'],
+            'hotel_details.etablissement'       => ['nullable', 'string', 'max:150'],
+            'hotel_details.ville'               => ['nullable', 'string', 'max:100'],
+            'hotel_details.date_arrivee'        => ['required_if:type,hotel', 'date'],
+            'hotel_details.date_depart'         => ['required_if:type,hotel', 'date', 'after:hotel_details.date_arrivee'],
+            'hotel_details.nb_chambres'         => ['nullable', 'integer', 'min:1', 'max:500'],
+            'hotel_details.type_chambre'        => ['nullable', 'string', 'max:60'],
+            'hotel_details.pension'             => ['nullable', 'string', 'max:60'],
+            'hotel_details.numero_confirmation' => ['nullable', 'string', 'max:80'],
+
+            // Voiture : détails de la location (dates obligatoires)
+            'car_details' => ['required_if:type,voiture', 'array'],
+            'car_details.vehicule'            => ['nullable', 'string', 'max:150'],
+            'car_details.date_prise'          => ['required_if:type,voiture', 'date'],
+            'car_details.date_restitution'    => ['required_if:type,voiture', 'date', 'after_or_equal:car_details.date_prise'],
+            'car_details.lieu_prise'          => ['nullable', 'string', 'max:150'],
+            'car_details.lieu_restitution'    => ['nullable', 'string', 'max:150'],
+            'car_details.nb_vehicules'        => ['nullable', 'integer', 'min:1', 'max:500'],
+            'car_details.avec_chauffeur'      => ['nullable', 'boolean'],
+            'car_details.numero_confirmation' => ['nullable', 'string', 'max:80'],
         ];
     }
 
@@ -122,8 +147,25 @@ class StoreReservationRequest extends FormRequest
             Reservation::TYPE_EVENEMENT
         ], true)) {
 
+            // Hôtel / voiture : le nom peut être saisi librement dans les détails
+            // (le service est alors créé au catalogue par le contrôleur).
+            $nomLibre = match ($type) {
+                Reservation::TYPE_HOTEL   => $this->input('hotel_details.etablissement'),
+                Reservation::TYPE_VOITURE => $this->input('car_details.vehicule'),
+                default                   => null,
+            };
+
             if (!$this->filled('produit_id')) {
-                $v->errors()->add('produit_id', 'Le produit est obligatoire pour ce type de réservation.');
+                if (blank($nomLibre)) {
+                    $v->errors()->add(
+                        'produit_id',
+                        $type === Reservation::TYPE_HOTEL
+                            ? "Indiquez le nom de l'hôtel."
+                            : ($type === Reservation::TYPE_VOITURE
+                                ? 'Indiquez le véhicule.'
+                                : 'Le produit est obligatoire pour ce type de réservation.')
+                    );
+                }
             } else {
                 $produit = Produit::find($this->input('produit_id'));
                 if ($produit && $produit->type !== $type) {
@@ -181,17 +223,16 @@ class StoreReservationRequest extends FormRequest
             Reservation::TYPE_FORFAIT,
         ];
 
-        if ($type === Reservation::TYPE_VOITURE) {
-            if ($nb !== 1) {
-                $v->errors()->add('nombre_personnes', "Pour une réservation voiture, nombre_personnes doit être 1.");
+        // Hôtel / voiture : nombre_personnes = nombre de bénéficiaires annoncé par
+        // le client. Les noms (participants) sont facultatifs, mais ne peuvent pas
+        // dépasser ce nombre.
+        if (in_array($type, [Reservation::TYPE_HOTEL, Reservation::TYPE_VOITURE], true)) {
+            if (is_array($participants) && count($participants) > $nb) {
+                $v->errors()->add(
+                    'participants',
+                    "Il y a plus de noms saisis que de bénéficiaires annoncés ({$nb})."
+                );
             }
-            if (!empty($participants)) {
-                $v->errors()->add('participants', "Participants non requis pour une réservation voiture.");
-            }
-        }
-
-        if ($type === Reservation::TYPE_HOTEL && !empty($participants)) {
-            $v->errors()->add('participants', "Participants non requis pour une réservation hôtel.");
         }
 
         if (
@@ -246,10 +287,7 @@ class StoreReservationRequest extends FormRequest
                 if (empty($passenger['nom'])) {
                     $v->errors()->add('passenger.nom', "Nom du passager requis.");
                 }
-                if (empty($passenger['prenom'])) {
-                    $v->errors()->add('passenger.prenom', "Prénom du passager requis.");
-                }
-
+                // Le prénom reste facultatif : certains voyageurs n'ont qu'un nom
                 if ($nb !== 1) {
                     $v->errors()->add(
                         'nombre_personnes',
@@ -263,9 +301,6 @@ class StoreReservationRequest extends FormRequest
                 foreach ($passengers as $index => $p) {
                     if (empty($p['nom'])) {
                         $v->errors()->add("passengers.$index.nom", "Nom du passager requis.");
-                    }
-                    if (empty($p['prenom'])) {
-                        $v->errors()->add("passengers.$index.prenom", "Prénom du passager requis.");
                     }
                 }
 
@@ -306,9 +341,6 @@ class StoreReservationRequest extends FormRequest
                 if (empty($passenger['nom'])) {
                     $v->errors()->add('passenger.nom', "Nom du bénéficiaire requis.");
                 }
-                if (empty($passenger['prenom'])) {
-                    $v->errors()->add('passenger.prenom', "Prénom du bénéficiaire requis.");
-                }
             }
         }
 
@@ -336,10 +368,6 @@ protected function prepareForValidation(): void
 {
     $type = $this->input('type');
 
-    if ($type === \App\Models\Reservation::TYPE_VOITURE) {
-        $this->merge(['nombre_personnes' => 1]);
-    }
-
     if (!$this->filled('nombre_personnes')) {
         $this->merge(['nombre_personnes' => 1]);
     }
@@ -349,7 +377,7 @@ protected function prepareForValidation(): void
     {
         return [
             'type.required' => 'Le type de réservation est obligatoire.',
-            'type.in' => 'Type de réservation invalide.',
+            'type.in' => 'Type de réservation invalide (les visas se gèrent dans « Demandes de visa »).',
 
             'nombre_personnes.required' => 'Le nombre de personnes est obligatoire.',
             'nombre_personnes.integer' => 'Le nombre de personnes doit être un entier.',

@@ -3,124 +3,98 @@
 namespace App\Imports;
 
 use App\Models\Client;
+use App\Support\ClientFilters;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
-use Maatwebsite\Excel\Concerns\ToCollection;
-use Maatwebsite\Excel\Concerns\WithHeadingRow;
-use Maatwebsite\Excel\Concerns\WithChunkReading;
-use Maatwebsite\Excel\Concerns\WithBatchInserts;
 use Maatwebsite\Excel\Concerns\SkipsEmptyRows;
+use Maatwebsite\Excel\Concerns\ToCollection;
+use Maatwebsite\Excel\Concerns\WithChunkReading;
+use Maatwebsite\Excel\Concerns\WithHeadingRow;
 
-class ClientsImport implements ToCollection, WithHeadingRow, WithChunkReading, WithBatchInserts, SkipsEmptyRows
+/**
+ * Import Excel dans l'agence courante. Un client reconnu par son email ou son téléphone
+ * n'est pas doublé : sa fiche est seulement complétée, rien n'est écrasé.
+ */
+class ClientsImport implements ToCollection, WithHeadingRow, WithChunkReading, SkipsEmptyRows
 {
     public int $inserted = 0;
     public int $updated = 0;
     public int $skipped = 0;
+    public array $errors = [];
 
-    public array $errors = []; // erreurs par ligne
+    private ?array $parEmail = null;
+    private array $parTel = [];
+    private int $ligne = 1;
 
     public function collection(Collection $rows)
     {
-        $toUpsert = [];
+        $agence = tenant_id();
+        abort_if(! $agence, 422, 'Choisissez une agence avant d\'importer des clients.');
+        $this->indexer();
 
-        foreach ($rows as $index => $row) {
-            // index est basé sur chunk; pour donner une ligne lisible:
-            $excelRowNumber = $index + 2; // +2 car headingRow=1
-
-            $data = [
-                'prenom' => trim((string)($row['prenom'] ?? '')),
-                'nom' => trim((string)($row['nom'] ?? '')),
-                'email' => strtolower(trim((string)($row['email'] ?? ''))),
-                'telephone' => trim((string)($row['telephone'] ?? '')),
-                'adresse' => trim((string)($row['adresse'] ?? '')),
+        foreach ($rows as $row) {
+            $this->ligne++;
+            $v = fn (string ...$cles) => trim((string) collect($cles)->map(fn ($c) => $row[$c] ?? null)->first(fn ($x) => filled($x)));
+            $d = [
+                'prenom'    => $v('prenom', 'first_name'),
+                'nom'       => $v('nom', 'nom_complet', 'last_name'),
+                'email'     => mb_strtolower($v('email', 'e_mail', 'mail')),
+                'telephone' => $v('telephone', 'tel', 'mobile', 'portable', 'phone', 'whatsapp'),
+                'adresse'   => $v('adresse'),
+                'pays'      => $v('pays'),
             ];
-
-            // Règles: au moins nom+prenom, et au moins email OU telephone
-            $validator = Validator::make($data, [
-                'prenom' => 'required|string|min:1|max:100',
-                'nom' => 'required|string|min:1|max:100',
-                'email' => 'nullable|email|max:190',
-                'telephone' => 'nullable|string|max:50',
-                'adresse' => 'nullable|string|max:255',
-            ]);
-
-            if ($validator->fails()) {
+            $d = array_map(fn ($x) => $x === '' ? null : $x, $d);
+            $val = Validator::make($d, [
+                'nom' => 'required|string|max:100', 'prenom' => 'nullable|string|max:100', 'email' => 'nullable|email|max:150',
+                'telephone' => 'nullable|string|max:50', 'adresse' => 'nullable|string|max:255', 'pays' => 'nullable|string|max:100',
+            ], ['nom.required' => 'Nom manquant.', 'email.email' => 'Email invalide.']);
+            if ($val->fails() || (! $d['email'] && ! $d['telephone'])) {
                 $this->skipped++;
-                $this->errors[] = [
-                    'row' => $excelRowNumber,
-                    'errors' => $validator->errors()->all(),
-                ];
+                $this->errors[] = ['row' => $this->ligne, 'errors' => $val->fails() ? $val->errors()->all() : ['Email ou téléphone requis.']];
                 continue;
             }
 
-            if ($data['email'] === '' && $data['telephone'] === '') {
-                $this->skipped++;
-                $this->errors[] = [
-                    'row' => $excelRowNumber,
-                    'errors' => ["Email ou téléphone requis (au moins un des deux)."],
-                ];
-                continue;
+            // Même téléphone mais autre nom : une famille, pas un doublon
+            $tel = $this->cleTel($d['telephone'], $d['prenom'], $d['nom']);
+            $existant = ($d['email'] ? ($this->parEmail[$d['email']] ?? null) : null) ?? ($tel ? ($this->parTel[$tel] ?? null) : null);
+            if ($existant) {
+                $neuf = array_filter($d, fn ($x, $k) => filled($x) && blank($existant->{$k}), ARRAY_FILTER_USE_BOTH);
+                $neuf ? ($existant->update($neuf) && $this->updated++) : $this->skipped++;
+            } else {
+                $existant = Client::create($d + ['agency_id' => $agence]);
+                $this->inserted++;
             }
-
-            // Préparer l'upsert
-            $toUpsert[] = [
-                'prenom' => $data['prenom'],
-                'nom' => $data['nom'],
-                'email' => $data['email'] ?: null,
-                'telephone' => $data['telephone'] ?: null,
-                'adresse' => $data['adresse'] ?: null,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ];
+            $this->memoriser($existant);
         }
-
-        if (empty($toUpsert)) {
-            return;
-        }
-
-        /**
-         * Stratégie anti-doublons:
-         * - prioriser l'email si présent, sinon telephone
-         * - si ton système impose unique email/tel, c'est parfait.
-         *
-         * Ici on fait:
-         * 1) upsert par email (non null)
-         * 2) upsert par telephone (non null et email null)
-         */
-
-        $byEmail = array_values(array_filter($toUpsert, fn($x) => !empty($x['email'])));
-        $byPhoneOnly = array_values(array_filter($toUpsert, fn($x) => empty($x['email']) && !empty($x['telephone'])));
-
-        if (!empty($byEmail)) {
-            // ⚠️ Nécessite une contrainte unique sur email pour être 100% safe,
-            // sinon upsert se base sur l'index/unique.
-            Client::upsert(
-                $byEmail,
-                ['email'],
-                ['prenom', 'nom', 'telephone', 'adresse', 'updated_at']
-            );
-        }
-
-        if (!empty($byPhoneOnly)) {
-            Client::upsert(
-                $byPhoneOnly,
-                ['telephone'],
-                ['prenom', 'nom', 'adresse', 'updated_at']
-            );
-        }
-
-        // Stats (approximatives sans query en plus)
-        // Si tu veux exact inserted/updated, on peut le faire, mais ça coûte + queries.
-        $this->inserted += count($toUpsert);
     }
 
     public function chunkSize(): int
     {
-        return 500; // stable
+        return 500;
     }
 
-    public function batchSize(): int
+    private function indexer(): void
     {
-        return 500;
+        if ($this->parEmail === null) {
+            $this->parEmail = [];
+            Client::query()->orderBy('id')->each(fn (Client $c) => $this->memoriser($c));
+        }
+    }
+
+    private function memoriser(Client $c): void
+    {
+        if ($c->email) {
+            $this->parEmail[mb_strtolower($c->email)] = $c;
+        }
+        if ($t = $this->cleTel($c->telephone, $c->prenom, $c->nom)) {
+            $this->parTel[$t] ??= $c;
+        }
+    }
+
+    private function cleTel(?string $tel, ?string $prenom, ?string $nom): ?string
+    {
+        $t = ClientFilters::cleTelephone($tel);
+
+        return $t ? $t . '|' . (ClientFilters::cleNom($prenom, $nom) ?? mb_strtolower(trim((string) $nom))) : null;
     }
 }

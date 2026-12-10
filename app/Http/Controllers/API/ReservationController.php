@@ -8,12 +8,17 @@ use App\Http\Requests\UpdateReservationRequest;
 use App\Models\Client;
 use App\Models\Facture;
 use App\Models\Forfait;
+use App\Models\Paiement;
 use App\Models\Participant;
 use App\Models\Reservation;
 use App\Models\Produit;
 use App\Exports\ReservationsExport;
+use App\Services\EncaissementService;
+use App\Services\FacturationService;
+use App\Support\ReservationFilters;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
@@ -26,75 +31,55 @@ class ReservationController extends Controller
      * Liste des réservations
      */
     public function index(Request $request)
-{
-    $perPage = (int) ($request->get('per_page', 10));
+    {
+        $perPage = max(1, min((int) $request->get('per_page', 10), 100));
 
-    $query = Reservation::query()
-        ->with([
-            'client' => fn ($q) => $q->withTrashed(),
-            'produit',
-            'forfait',
-            'participants',
-            'passenger',
-            'flightDetails',
-            'assuranceDetails',
-            'evisaDetails',
-            'factures.paiements',
-        ])
-        ->orderByDesc('created_at');
+        $query = Reservation::query()
+            ->select('reservations.*')
+            ->selectRaw(ReservationFilters::SQL_PAYE . ' as paye_calc')
+            ->selectRaw(ReservationFilters::sqlReste() . ' as reste_calc')
+            ->selectRaw(ReservationFilters::SQL_DEPART . ' as depart_le')
+            ->with([
+                'client' => fn ($q) => $q->withTrashed(),
+                'produit',
+                'forfait',
+                'participants',
+                'passenger',
+                'flightDetails',
+                'assuranceDetails',
+                'evisaDetails',
+                'hotelDetails',
+                'carDetails',
+                'factures.paiements',
+                Reservation::AVEC_CREATEUR,
+            ]);
 
-    if ($request->filled('client_id')) {
-        $query->where('client_id', (int) $request->get('client_id'));
-    }
+        ReservationFilters::apply($query, $request);
 
-    if ($request->filled('type')) {
-        $query->where('type', $request->get('type'));
-    }
-    if ($request->filled('statut')) {
-        $query->where('statut', $request->get('statut'));
-    }
-
-    if ($request->filled('month')) {
-    $month = $request->get('month'); // ex: 2026-02
-    try {
-        $start = \Carbon\Carbon::createFromFormat('Y-m', $month)->startOfMonth();
-        $end = \Carbon\Carbon::createFromFormat('Y-m', $month)->endOfMonth();
-        $query->whereBetween('created_at', [$start, $end]);
-    } catch (\Exception $e) {
-        // ignore si format invalide
-    }
-}
-
-    // Filtre par jour exact (ex: ?date=2026-05-16) — réservations créées ce jour-là
-    if ($request->filled('date')) {
-        try {
-            $day = \Carbon\Carbon::parse($request->get('date'))->toDateString();
-            $query->whereDate('created_at', $day);
-        } catch (\Exception $e) {
-            // ignore si format invalide
+        if ($request->get('tri') === 'depart') {
+            ReservationFilters::trierParDepart($query);
+        } else {
+            $query->orderByDesc('reservations.created_at');
         }
+
+        // Compteurs des puces : mêmes filtres, tous statuts
+        $base = ReservationFilters::apply(Reservation::query(), $request, true);
+        $counts = (clone $base)->selectRaw('statut, count(*) as n')->groupBy('statut')->pluck('n', 'statut')->map(fn ($n) => (int) $n);
+        $impayes = ReservationFilters::impayees(clone $base)
+            ->selectRaw('count(*) as n, coalesce(sum(' . ReservationFilters::sqlReste() . '), 0) as reste')
+            ->toBase()->first();
+        $sans = ReservationFilters::sansFacture(clone $base)->selectRaw('count(*) as n, coalesce(sum(reservations.montant_total), 0) as montant')->toBase()->first();
+
+        return response()->json(array_merge($query->paginate($perPage)->toArray(), [
+            'counts'  => array_merge([
+                Reservation::STATUT_EN_ATTENTE => 0,
+                Reservation::STATUT_CONFIRME   => 0,
+                Reservation::STATUT_ANNULE     => 0,
+            ], $counts->all()),
+            'impayes' => ['nombre' => (int) ($impayes->n ?? 0), 'reste' => round((float) ($impayes->reste ?? 0), 2)],
+            'sans_facture' => ['nombre' => (int) ($sans->n ?? 0), 'montant' => round((float) ($sans->montant ?? 0), 2)],
+        ]));
     }
-
-
-    // ✅ AJOUT: search
-    if ($request->filled('search')) {
-        $term = trim($request->get('search'));
-
-        $query->where(function ($q) use ($term) {
-            $q->where('reference', 'like', "%{$term}%")
-              ->orWhere('id', $term)
-              ->orWhereHas('client', function ($qc) use ($term) {
-                  $qc->withTrashed()
-                     ->where('nom', 'like', "%{$term}%")
-                     ->orWhere('prenom', 'like', "%{$term}%")
-                     ->orWhere('telephone', 'like', "%{$term}%")
-                     ->orWhere('email', 'like', "%{$term}%");
-              });
-        });
-    }
-
-    return response()->json($query->paginate($perPage));
-}
 
 
     /**
@@ -110,14 +95,39 @@ class ReservationController extends Controller
         | 1) CLIENT (existant ou nouveau)
         |-------------------------------------------------*/
         if (!empty($data['client_id'])) {
+            // Le Global Scope (trait BelongsToAgency) garantit qu'on ne peut
+            // récupérer qu'un client de l'agence courante → 404 sinon.
             $client = Client::findOrFail($data['client_id']);
         } elseif (!empty($data['client'])) {
-            // Evite les doublons si email fourni
+            // Email unique GLOBALEMENT (choix architectural) :
+            // Un email ne peut exister qu'une seule fois dans tout le système.
+            // Donc avant de créer/firstOrCreate, on vérifie qu'il n'existe pas dans
+            // une AUTRE agence (le Global Scope masque les clients hors agence).
             if (!empty($data['client']['email'])) {
-                $client = Client::firstOrCreate(
-                    ['email' => $data['client']['email']],
-                    $data['client']
-                );
+                $email = $data['client']['email'];
+
+                // 1. Le client existe-t-il déjà dans MON agence ? → on le réutilise
+                $client = Client::where('email', $email)->first();
+
+                // 2. Sinon, l'email est-il pris dans une AUTRE agence ?
+                if (! $client) {
+                    $emailUsedElsewhere = Client::withoutGlobalScopes()
+                        ->where('email', $email)
+                        ->where('agency_id', '!=', tenant_id())
+                        ->exists();
+
+                    if ($emailUsedElsewhere) {
+                        return response()->json([
+                            'message' => 'Cet email est déjà associé à un client d\'une autre agence. Veuillez utiliser un email différent.',
+                            'errors' => ['client.email' => [
+                                'Cet email est déjà utilisé dans le système.'
+                            ]],
+                        ], 422);
+                    }
+
+                    // 3. Email libre globalement → on crée le client (trait injecte agency_id)
+                    $client = Client::create($data['client']);
+                }
             } else {
                 $client = Client::create($data['client']);
             }
@@ -135,9 +145,8 @@ class ReservationController extends Controller
         $type = $data['type'];
         $reference = $this->makeReservationReference($data, $type);
 
-        // sécurité voiture
+        // Nombre de bénéficiaires annoncé par le client (hôtel et voiture compris)
         $nombrePersonnes = (int) ($data['nombre_personnes'] ?? 1);
-        if ($type === Reservation::TYPE_VOITURE) $nombrePersonnes = 1;
 
         // montants: on privilégie le total calculé / envoyé
         $montantSousTotal = (float) ($data['montant_sous_total'] ?? $data['montant_total'] ?? 0);
@@ -259,7 +268,8 @@ class ReservationController extends Controller
                 }
             }
 
-            $this->ensureFactureEmise($reservation);
+            // Un devis a sa facture en brouillon (hors du reste à encaisser), émise à la confirmation
+            FacturationService::garantir($reservation, ! $asDevis);
 
             return response()->json(
                 $reservation->load([
@@ -289,7 +299,7 @@ class ReservationController extends Controller
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            // ✅ Déterminer le bénéficiaire (même logique que billet)
+            // Déterminer le bénéficiaire (même logique que billet)
             $passengerIsClient = array_key_exists('passenger_is_client', $data)
                 ? (bool) $data['passenger_is_client']
                 : true;
@@ -320,7 +330,7 @@ class ReservationController extends Controller
                 }
             }
 
-            // ✅ Lier beneficiary à passenger_id (comme billet)
+            // Lier beneficiary à passenger_id (comme billet)
             $reservation->update(['passenger_id' => $beneficiary->id]);
 
             // details assurance (libellé + dates)
@@ -330,13 +340,14 @@ class ReservationController extends Controller
                 'date_fin' => $data['assurance_details']['date_fin'] ?? null,
             ]);
 
-            $this->ensureFactureEmise($reservation);
+            // Un devis a sa facture en brouillon (hors du reste à encaisser), émise à la confirmation
+            FacturationService::garantir($reservation, ! $asDevis);
 
             return response()->json(
                 $reservation->load([
                     'client',
-                    'passenger',         // ✅ IMPORTANT (beneficiary)
-                    'participants',      // ✅ optionnel mais utile pour debug
+                    'passenger',         // important (bénéficiaire)
+                    'participants',      // optionnel, utile au débogage
                     'assuranceDetails',
                     'factures.paiements',
                 ]),
@@ -418,7 +429,8 @@ class ReservationController extends Controller
                 ]);
             }
 
-            $this->ensureFactureEmise($reservation);
+            // Un devis a sa facture en brouillon (hors du reste à encaisser), émise à la confirmation
+            FacturationService::garantir($reservation, ! $asDevis);
 
             return response()->json(
                 $reservation->load([
@@ -426,6 +438,8 @@ class ReservationController extends Controller
                     'participants',
                     'passenger',
                     'evisaDetails',
+                    'hotelDetails',
+                    'carDetails',
                     'factures.paiements',
                 ]),
                 Response::HTTP_CREATED
@@ -459,8 +473,9 @@ class ReservationController extends Controller
                 $reservation->participants()->create($p);
             }
 
-            // ✅ Facture auto (1 seule fois)
-            $this->ensureFactureEmise($reservation);
+            // Facture auto (1 seule fois)
+            // Un devis a sa facture en brouillon (hors du reste à encaisser), émise à la confirmation
+            FacturationService::garantir($reservation, ! $asDevis);
 
             return response()->json(
                 $reservation->load(['client', 'forfait', 'participants', 'factures.paiements']),
@@ -471,7 +486,7 @@ class ReservationController extends Controller
         
 
         // C) AUTRES TYPES (hotel/voiture/evenement)
-        $produit = Produit::findOrFail($data['produit_id']);
+        $produit = $this->resolveProduit($type, $data);
 
         if ($produit->type !== $type) {
             return response()->json([
@@ -504,13 +519,27 @@ class ReservationController extends Controller
             }
         }
 
-        // ✅ Facture auto (1 seule fois)
-        $this->ensureFactureEmise($reservation);
+        // Hôtel / voiture : détails de la prestation + noms des bénéficiaires (facultatifs)
+        if (in_array($type, [Reservation::TYPE_HOTEL, Reservation::TYPE_VOITURE], true)) {
+            $this->saveSejourDetails($reservation, $type, $data);
+
+            foreach ($participants as $p) {
+                $reservation->participants()->create([
+                    'nom'    => $p['nom'],
+                    'prenom' => $p['prenom'] ?? null,
+                    'role'   => 'occupant',
+                ]);
+            }
+        }
+
+        // Facture auto (1 seule fois)
+        // Un devis a sa facture en brouillon (hors du reste à encaisser), émise à la confirmation
+            FacturationService::garantir($reservation, ! $asDevis);
 
         // Note : la notification "reservation_created" est gérée par ReservationObserver
 
         return response()->json(
-            $reservation->load(['client', 'produit', 'forfait', 'participants', 'factures.paiements']),
+            $reservation->load(['client', 'produit', 'forfait', 'participants', 'hotelDetails', 'carDetails', 'factures.paiements']),
             Response::HTTP_CREATED
         );
     });
@@ -533,10 +562,14 @@ class ReservationController extends Controller
         'flightDetails',
         'assuranceDetails',
         'evisaDetails',
+        'hotelDetails',
+        'carDetails',
         'factures.paiements',
         'penalites.imposedBy:id,prenom,nom',
         'penalites.avoir',
         'penalites.facture',
+        'dossier:id,reference,titre',
+        Reservation::AVEC_CREATEUR,
     ])->findOrFail($id);
 
     return response()->json($reservation);
@@ -548,7 +581,13 @@ class ReservationController extends Controller
      * Mise à jour d'une réservation
      */
 
+   /** Tout ou rien : un refus (prix sous le déjà payé, par exemple) ne laisse rien d'écrit. */
    public function update(UpdateReservationRequest $request, Reservation $reservation)
+{
+    return DB::transaction(fn () => $this->appliquerMiseAJour($request, $reservation));
+}
+
+   private function appliquerMiseAJour(UpdateReservationRequest $request, Reservation $reservation)
 {
     $data = $request->validated();
 
@@ -566,7 +605,7 @@ class ReservationController extends Controller
 
     $finalType = $data['type'] ?? $reservation->type;
 
-    // ✅ MAJ billet avion: flight details optionnels (on ne touche que si au moins 1 champ vol est envoyé)
+    // MAJ billet avion: flight details optionnels (on ne touche que si au moins 1 champ vol est envoyé)
     if ($finalType === Reservation::TYPE_BILLET_AVION) {
         $flightKeys = ['ville_depart', 'ville_arrivee', 'date_depart', 'date_arrivee', 'compagnie', 'pnr', 'classe'];
 
@@ -603,7 +642,7 @@ class ReservationController extends Controller
         }
     }
 
-    // ✅ MAJ assurance details : optionnels en update (on ne touche que si assurance_details est envoyé)
+    // MAJ assurance details : optionnels en update (on ne touche que si assurance_details est envoyé)
     if ($finalType === Reservation::TYPE_ASSURANCE) {
         if (array_key_exists('assurance_details', $data) && is_array($data['assurance_details'])) {
             $incoming = $data['assurance_details'];
@@ -638,7 +677,7 @@ class ReservationController extends Controller
         unset($data['assurance_details']);
     }
 
-    // ✅ MAJ e-visa details
+    // MAJ e-visa details
     if ($finalType === Reservation::TYPE_EVISA) {
         if (array_key_exists('evisa_details', $data) && is_array($data['evisa_details'])) {
             $incoming = $data['evisa_details'];
@@ -676,11 +715,22 @@ class ReservationController extends Controller
         unset($data['evisa_details']);
     }
 
-    // ✅ Sync participants si le front les envoie (FORFAIT / EVENEMENT)
+    // MAJ détails hôtel / voiture (uniquement si le front les envoie)
+    if (in_array($finalType, [Reservation::TYPE_HOTEL, Reservation::TYPE_VOITURE], true)) {
+        $this->saveSejourDetails($reservation, $finalType, $data);
+    }
+    unset($data['hotel_details'], $data['car_details']);
+
+    // Sync participants si le front les envoie (FORFAIT / EVENEMENT / HOTEL / VOITURE)
     if (array_key_exists('participants', $data)) {
 
-        // Optionnel : si billet_avion / hotel / voiture => on ignore ou on bloque
-        if (!in_array($finalType, [Reservation::TYPE_FORFAIT, Reservation::TYPE_EVENEMENT], true)) {
+        // billet_avion / assurance / evisa => gérés plus bas (passager / bénéficiaire)
+        if (!in_array($finalType, [
+            Reservation::TYPE_FORFAIT,
+            Reservation::TYPE_EVENEMENT,
+            Reservation::TYPE_HOTEL,
+            Reservation::TYPE_VOITURE,
+        ], true)) {
             // soit ignore :
             unset($data['participants']);
         } else {
@@ -700,7 +750,7 @@ class ReservationController extends Controller
                     'age' => $p['age'] ?? null,
                     'passport' => $p['passport'] ?? null, // si colonne existe
                     'remarques' => $p['remarques'] ?? null, // si colonne existe
-                    'role' => $p['role'] ?? 'participant',  // ou 'passenger'
+                    'role' => $p['role'] ?? (in_array($finalType, [Reservation::TYPE_HOTEL, Reservation::TYPE_VOITURE], true) ? 'occupant' : 'participant'),
                 ]);
             }
 
@@ -709,7 +759,7 @@ class ReservationController extends Controller
         }
     }
 
-// ✅ MAJ bénéficiaire / passager (billet_avion + assurance)
+// MAJ bénéficiaire / passager (billet_avion + assurance)
 if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_ASSURANCE, Reservation::TYPE_EVISA], true)) {
 
     $reservation->loadMissing('client', 'participants', 'passenger');
@@ -804,11 +854,11 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_ASSU
         }
     }
 
-    // 🔥 IMPORTANT : éviter que reservation->update() tente de gérer ces champs
+    // IMPORTANT : éviter que reservation->update() tente de gérer ces champs
     unset($data['passenger_id'], $data['passenger_is_client'], $data['passenger']);
 }
 
-// ✅ MAJ multi-passagers (billet_avion)
+// MAJ multi-passagers (billet_avion)
 if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVISA], true) && array_key_exists('passengers', $data)) {
 
     $incoming = is_array($data['passengers']) ? $data['passengers'] : [];
@@ -837,7 +887,7 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
     // ne pas laisser reservation->update() tenter de sauver passengers
     unset($data['passengers']);
 
-    // ✅ Si on a envoyé passengers[], on ignore l’ancienne logique passenger/passenger_id
+    // Si on a envoyé passengers[], on ignore l’ancienne logique passenger/passenger_id
     unset($data['passenger_id'], $data['passenger_is_client'], $data['passenger']);
 }
 
@@ -857,15 +907,93 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
         'flightDetails',
         'assuranceDetails',
         'evisaDetails',
+        'hotelDetails',
+        'carDetails',
         'factures.paiements'
     ]);
 }
+    /**
+     * Service vendu pour une réservation hôtel / voiture / évènement.
+     *
+     * - produit_id fourni → on l'utilise tel quel ;
+     * - sinon (hôtel / voiture) → le nom saisi librement dans les détails sert à
+     *   retrouver le service du catalogue de l'agence, ou à le créer. Le
+     *   catalogue se remplit ainsi tout seul, sans saisie préalable.
+     */
+    private function resolveProduit(string $type, array $data): Produit
+    {
+        if (!empty($data['produit_id'])) {
+            return Produit::findOrFail($data['produit_id']);
+        }
+
+        $nom = trim((string) match ($type) {
+            Reservation::TYPE_HOTEL   => $data['hotel_details']['etablissement'] ?? '',
+            Reservation::TYPE_VOITURE => $data['car_details']['vehicule'] ?? '',
+            default                   => '',
+        });
+
+        abort_if($nom === '', 422, 'Le produit est obligatoire pour ce type de réservation.');
+
+        // Le Global Scope AgencyScope limite déjà la recherche à l'agence courante,
+        // et BelongsToAgency renseigne agency_id à la création.
+        return Produit::firstOrCreate(
+            ['type' => $type, 'nom' => $nom],
+            ['prix_base' => 0, 'actif' => true]
+        );
+    }
+
+    /**
+     * Enregistre (création ou mise à jour) les détails hôtel / voiture envoyés
+     * par le front. Ne fait rien si le bloc de détails est absent.
+     */
+    private function saveSejourDetails(Reservation $reservation, string $type, array $data): void
+    {
+        if ($type === Reservation::TYPE_HOTEL && !empty($data['hotel_details']) && is_array($data['hotel_details'])) {
+            $d = $data['hotel_details'];
+            $reservation->hotelDetails()->updateOrCreate(
+                ['reservation_id' => $reservation->id],
+                [
+                    'etablissement'       => ($d['etablissement'] ?? null) ?: $reservation->produit?->nom,
+                    'ville'               => ($d['ville'] ?? null) ?: null,
+                    'date_arrivee'        => $d['date_arrivee'],
+                    'date_depart'         => $d['date_depart'],
+                    'nb_chambres'         => (int) ($d['nb_chambres'] ?? 1) ?: 1,
+                    'type_chambre'        => ($d['type_chambre'] ?? null) ?: null,
+                    'pension'             => ($d['pension'] ?? null) ?: null,
+                    'numero_confirmation' => ($d['numero_confirmation'] ?? null) ?: null,
+                ]
+            );
+        }
+
+        if ($type === Reservation::TYPE_VOITURE && !empty($data['car_details']) && is_array($data['car_details'])) {
+            $d = $data['car_details'];
+            $reservation->carDetails()->updateOrCreate(
+                ['reservation_id' => $reservation->id],
+                [
+                    'vehicule'            => ($d['vehicule'] ?? null) ?: $reservation->produit?->nom,
+                    'date_prise'          => $d['date_prise'],
+                    'date_restitution'    => $d['date_restitution'],
+                    'lieu_prise'          => ($d['lieu_prise'] ?? null) ?: null,
+                    'lieu_restitution'    => ($d['lieu_restitution'] ?? null) ?: null,
+                    'nb_vehicules'        => (int) ($d['nb_vehicules'] ?? 1) ?: 1,
+                    'avec_chauffeur'      => (bool) ($d['avec_chauffeur'] ?? false),
+                    'numero_confirmation' => ($d['numero_confirmation'] ?? null) ?: null,
+                ]
+            );
+        }
+    }
+
     /**
      * Suppression d'une réservation
      */
     public function destroy(Reservation $reservation)
     {
-        $reservation->delete();
+        abort_unless(in_array(auth()->user()?->role, ['owner', 'admin', 'super_admin'], true), 403, 'Seul un responsable peut supprimer une réservation.');
+        DB::transaction(function () use ($reservation) {
+            FacturationService::avantSuppression($reservation);
+            $reservation->delete();
+        });
+
         return response()->noContent();
     }
 
@@ -896,7 +1024,7 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
     });
 }
 
-private function makeReservationReference(array $data, string $type): string
+public function makeReservationReference(array $data, string $type): string
 {
     // 1) Si une référence est fournie (import Excel), on la respecte
     $incoming = trim((string)($data['reference'] ?? ''));
@@ -912,8 +1040,9 @@ private function makeReservationReference(array $data, string $type): string
         }
     }
 
-    // 3) Génération format Option A : UT-{TYPE}-{YYMMDD}-{NNN}
-    //    NNN = séquence quotidienne par type (remise à 0 chaque jour)
+    // 3) Génération format multi-tenant : {AGENCY_PREFIX}-{TYPE}-{YYMMDD}-{NNN}
+    //    Ex: UTA-HOT-260527-001 pour Universal Tours, SHV-HOT-260527-001 pour Sahara
+    //    NNN = séquence quotidienne par type ET par agence (chaque agence a sa propre série).
     $typeCode = match ($type) {
         \App\Models\Reservation::TYPE_BILLET_AVION => 'AV',
         \App\Models\Reservation::TYPE_HOTEL        => 'HOT',
@@ -925,10 +1054,17 @@ private function makeReservationReference(array $data, string $type): string
         default                                    => 'RES',
     };
 
-    $dateShort = now()->format('ymd'); // YYMMDD
-    $prefix    = "UT-{$typeCode}-{$dateShort}-";
+    // Préfixe agence : récupéré depuis l'agence courante (ex: UTA, SHV).
+    // Fallback "UT" pour les exécutions hors contexte tenant (CLI, super_admin).
+    $agency       = current_agency();
+    $agencyPrefix = $agency?->ref_prefix ?? 'UT';
 
-    // Détermine la prochaine séquence du jour pour ce type
+    $dateShort = now()->format('ymd'); // YYMMDD
+    $prefix    = "{$agencyPrefix}-{$typeCode}-{$dateShort}-";
+
+    // Détermine la prochaine séquence du jour pour ce type DANS CETTE AGENCE.
+    // Le Global Scope ajoute déjà WHERE agency_id = X, donc la séquence
+    // est naturellement isolée par agence (pas de fuite cross-agence).
     $lastRef = \App\Models\Reservation::query()
         ->where('reference', 'like', $prefix . '%')
         ->orderByDesc('reference')
@@ -949,7 +1085,8 @@ private function ensureUniqueReference(string $ref): string
     $base = $ref;
 
     $i = 2;
-    while (\App\Models\Reservation::where('reference', $ref)->exists()) {
+    // Unique dans toute la base, corbeille et autres agences comprises
+    while (\App\Models\Reservation::withoutGlobalScopes()->where('reference', $ref)->exists()) {
         $ref = $base . '-' . $i;
         $i++;
     }
@@ -957,31 +1094,26 @@ private function ensureUniqueReference(string $ref): string
     return $ref;
 }
 
+    /** POST /reservations/{reservation}/annuler {penalite, retour: avoir|remboursement, mode_remboursement, motif} */
     public function annuler(Request $request, Reservation $reservation)
 {
-    // Annulation possible depuis en_attente OU confirmee (pas si déjà annulée)
-    if ($reservation->statut === Reservation::STATUT_ANNULE) {
-        return response()->json([
-            'message' => "Cette réservation est déjà annulée.",
-            'errors'  => ['statut' => ["Réservation déjà annulée."]],
-        ], 422);
-    }
+    $data = $request->validate(self::REGLES_ANNULATION);
+    DB::transaction(function () use ($data, $reservation, $request) {
+        $res = FacturationService::annulerReservation($reservation, $data, $request->user()?->id);
+        if ((float) ($data['penalite'] ?? 0) > 0) {
+            $this->tracerPenalite($reservation, 'annulation', (float) $data['penalite'], $data['motif'] ?? null, $res['avoir_id'], $res['facture_id'], $request->user()?->id);
+        }
+    });
 
-    // Optionnel : accepter un motif d'annulation
-    // $request->validate(['motif' => 'nullable|string|max:255']);
-
-    $reservation->update([
-        'statut' => Reservation::STATUT_ANNULE,
-        // 'notes' => trim(($reservation->notes ?? '')."\nAnnulation: ".$request->input('motif')) ?: $reservation->notes,
-    ]);
-
-    // Note : la notification "reservation_cancelled" est gérée par ReservationObserver
-
-    return response()->json(
-        $reservation->load(['client', 'produit', 'forfait', 'participants', 'flightDetails']),
-        Response::HTTP_OK
-    );
+    return response()->json($reservation->fresh()->load(['client', 'produit', 'forfait', 'participants', 'flightDetails', 'factures.paiements']), Response::HTTP_OK);
 }
+
+    private const REGLES_ANNULATION = [
+        'penalite'           => ['nullable', 'numeric', 'min:0'],
+        'retour'             => ['nullable', 'in:avoir,remboursement'],
+        'mode_remboursement' => ['nullable', 'in:especes,carte,virement,wave,orange_money,free_money,cheque'],
+        'motif'              => ['nullable', 'string', 'max:500'],
+    ];
 
 /**
  * POST /reservations/{reservation}/encaisser
@@ -990,27 +1122,13 @@ private function ensureUniqueReference(string $ref): string
 public function encaisser(Request $request, Reservation $reservation)
 {
     $data = $request->validate([
-        'montant'        => 'required|numeric|min:0.01',
-        'mode_paiement'  => 'required|string|max:50',
-        'reference'      => 'nullable|string|max:255',
-        'notes'          => 'nullable|string|max:500',
-        'date_paiement'  => 'nullable|date',
-    ]);
+        'statut' => ['prohibited'],
+    ] + PaiementController::regles(), PaiementController::messages());
 
-    return DB::transaction(function () use ($data, $reservation) {
+    $userId = $request->user()?->id;
 
-        // 1) Garantir une facture émise
-        $facture = $this->ensureFactureEmise($reservation);
-
-        // 2) Créer le paiement
-        $paiement = $facture->paiements()->create([
-            'montant'        => $data['montant'],
-            'mode_paiement'  => $data['mode_paiement'],
-            'reference'      => $data['reference'] ?? null,
-            'notes'          => $data['notes'] ?? null,
-            'date_paiement'  => $data['date_paiement'] ?? now()->toDateString(),
-            'statut'         => 'recu',
-        ]);
+    return DB::transaction(function () use ($data, $reservation, $userId) {
+        EncaissementService::encaisser(FacturationService::aEncaisser($reservation), $data, $userId);
 
         // 3) Retourner la réservation fraîche avec tout le nécessaire
         return response()->json(
@@ -1023,6 +1141,8 @@ public function encaisser(Request $request, Reservation $reservation)
                 'flightDetails',
                 'assuranceDetails',
                 'evisaDetails',
+                'hotelDetails',
+                'carDetails',
                 'factures.paiements',
             ]),
             Response::HTTP_CREATED
@@ -1030,29 +1150,9 @@ public function encaisser(Request $request, Reservation $reservation)
     });
 }
 
- private function ensureFactureEmise(Reservation $reservation): Facture
+ public function ensureFactureEmise(Reservation $reservation): Facture
 {
-    // si tu as hasMany factures()
-    $facture = $reservation->factures()->latest('id')->first();
-
-    if (!$facture) {
-        $facture = $reservation->factures()->create([
-            'numero' => Facture::generateNumero(), // ou ta logique
-            'date_facture' => now()->toDateString(),
-            'montant_sous_total' => (float) ($reservation->montant_sous_total ?? $reservation->montant_total ?? 0),
-            'montant_taxes' => (float) ($reservation->montant_taxes ?? 0),
-            'montant_total' => (float) ($reservation->montant_total ?? 0),
-            'statut' => 'brouillon',
-            'pdf_path' => null,
-        ]);
-    }
-
-    // Toujours émettre si brouillon
-    if ($facture->statut === 'brouillon') {
-        $facture->update(['statut' => 'emis']);
-    }
-
-    return $facture;
+    return FacturationService::garantir($reservation);
 }
 
 public function export(Request $request)
@@ -1072,6 +1172,8 @@ public function devisPdf(Reservation $reservation)
         'flightDetails',
         'assuranceDetails',
         'evisaDetails',
+        'hotelDetails',
+        'carDetails',
         'factures.paiements',
     ]);
 
@@ -1107,8 +1209,9 @@ public function devisPdf(Reservation $reservation)
         'percent'   => $payPercent,
     ];
 
-    $logoPath = public_path('logo.png');
-    if (!file_exists($logoPath)) $logoPath = null;
+    // Informations de l'agence émettrice (et non celles d'Universal Tours en dur)
+    $agency   = \App\Models\Agency::find($reservation->agency_id);
+    $logoPath = $agency?->logoFilePath();
 
     $pdf = Pdf::loadView('devis', [
         'reservation'  => $reservation,
@@ -1116,6 +1219,7 @@ public function devisPdf(Reservation $reservation)
         'montant_total' => $montantTotal,
         'pay'          => $pay,
         'logoPath'     => $logoPath,
+        'agency'       => $agency,
     ])->setPaper('a4');
 
     return $pdf->stream("devis-{$devis['numero']}.pdf");
@@ -1136,130 +1240,85 @@ public function penaliteIndex(Reservation $reservation)
 
 /**
  * POST /reservations/{reservation}/penalize
- * Applique une pénalité avec traitement automatique (avoir / facture / retenu)
- * et optionnellement annule la réservation en même temps.
- *
- * Body :
- *  - type           : annulation | modification | no_show | autre
- *  - montant        : required, > 0
- *  - motif          : optional
- *  - traitement     : deduit_avoir | facture_separee | retenu_paiement
- *  - cancel         : bool (si true, passe statut → annulee)
+ * Pénalité : la réservation continue (une facture de pénalité est émise), ou elle est annulée
+ * (`cancel`) et la pénalité est gardée sur ce que le client a payé, le reste lui étant rendu.
  */
 public function penalize(Request $request, Reservation $reservation)
 {
     $data = $request->validate([
         'type'       => ['required', 'in:annulation,modification,no_show,autre'],
         'montant'    => ['required', 'numeric', 'min:0.01'],
-        'motif'      => ['nullable', 'string', 'max:500'],
-        'traitement' => ['required', 'in:deduit_avoir,facture_separee,retenu_paiement'],
+        'traitement' => ['nullable', 'in:deduit_avoir,facture_separee,retenu_paiement'],
         'cancel'     => ['sometimes', 'boolean'],
-    ]);
+    ] + self::REGLES_ANNULATION);
+    $userId = $request->user()?->id;
+    $montant = round((float) $data['montant'], 2);
 
-    return DB::transaction(function () use ($data, $reservation, $request) {
-
-        $penaliteMontant = (float) $data['montant'];
-        $clientId        = $reservation->client_id;
-        $userId          = optional($request->user())->id;
-
-        // ── Traitement selon le mode ────────────────────────────────────────
-        $avoirId = null;
-        $factureId = null;
-
-        if ($data['traitement'] === \App\Models\ReservationPenalite::TRAITEMENT_DEDUIT_AVOIR) {
-            // Calcule le montant payé via les factures de la réservation
-            $paid = (float) \DB::table('paiements')
-                ->whereIn('facture_id', $reservation->factures()->pluck('id'))
-                ->where('statut', 'recu')
-                ->sum('montant');
-
-            $remboursement = max(0, $paid - $penaliteMontant);
-
-            // Crée un avoir client si remboursement > 0
-            if ($remboursement > 0 && $clientId) {
-                $solde = \App\Models\ClientAvoir::soldeForClient((int) $clientId);
-                $newSolde = $solde + $remboursement;
-
-                $avoir = \App\Models\ClientAvoir::create([
-                    'client_id'   => $clientId,
-                    'user_id'     => $userId,
-                    'type'        => 'depot',
-                    'montant'     => $remboursement,
-                    'solde_apres' => $newSolde,
-                    'reference'   => 'PEN-' . $reservation->id . '-' . now()->format('Ymd'),
-                    'notes'       => "Remboursement après pénalité sur réservation {$reservation->reference}",
-                    'date_avoir'  => now()->toDateString(),
-                ]);
-                $avoirId = $avoir->id;
+    return DB::transaction(function () use ($data, $reservation, $userId, $montant) {
+        if (! empty($data['cancel'])) {
+            $retour = $data['retour'] ?? (($data['traitement'] ?? null) === \App\Models\ReservationPenalite::TRAITEMENT_DEDUIT_AVOIR ? 'avoir' : null);
+            $res = FacturationService::annulerReservation($reservation, ['penalite' => $montant, 'retour' => $retour] + $data, $userId);
+        } else {
+            if ($reservation->statut === Reservation::STATUT_ANNULE) {
+                EncaissementService::refus('Cette réservation est déjà annulée.');
             }
-        }
-        elseif ($data['traitement'] === \App\Models\ReservationPenalite::TRAITEMENT_FACTURE_SEPAREE) {
-            // Crée une nouvelle facture distincte pour la pénalité
-            $numero = 'PEN-' . $reservation->id . '-' . now()->format('YmdHis');
-            $facture = \App\Models\Facture::create([
-                'reservation_id' => $reservation->id,
-                'numero'         => $numero,
-                'date_facture'   => now()->toDateString(),
-                'date_echeance'  => now()->addDays(15)->toDateString(),
-                'montant_ht'     => $penaliteMontant,
-                'montant_tva'    => 0,
-                'montant_total'  => $penaliteMontant,
-                'devise'         => $reservation->devise ?? 'XOF',
-                'statut'         => 'emis',
-                'notes'          => 'Facture de pénalité — ' . ($data['motif'] ?? $data['type']),
+            if (($data['traitement'] ?? null) === \App\Models\ReservationPenalite::TRAITEMENT_DEDUIT_AVOIR) {
+                EncaissementService::refus("Rendre l'argent en avoir n'est possible qu'en annulant la réservation.");
+            }
+            $f = Facture::create([
+                'agency_id' => $reservation->agency_id, 'reservation_id' => $reservation->id, 'numero' => Facture::generateNumero($reservation->agency_id),
+                'date_facture' => now()->toDateString(), 'due_date' => now()->addDays(15)->toDateString(),
+                'montant_sous_total' => $montant, 'montant_taxes' => 0, 'montant_total' => $montant, 'statut' => 'emis', 'nature' => Facture::PENALITE,
             ]);
-            $factureId = $facture->id;
+            $res = ['facture_id' => $f->id, 'avoir_id' => null];
         }
-        // retenu_paiement : aucune action complémentaire (la pénalité est juste enregistrée)
-
-        // ── Création de la pénalité ─────────────────────────────────────────
-        $penalite = \App\Models\ReservationPenalite::create([
-            'reservation_id'     => $reservation->id,
-            'imposed_by_user_id' => $userId,
-            'avoir_id'           => $avoirId,
-            'facture_id'         => $factureId,
-            'type'               => $data['type'],
-            'traitement'         => $data['traitement'],
-            'montant'            => $penaliteMontant,
-            'motif'              => $data['motif'] ?? null,
-            'imposed_at'         => now(),
-        ]);
-
-        // ── Annulation optionnelle ──────────────────────────────────────────
-        if (!empty($data['cancel']) && $reservation->statut !== Reservation::STATUT_ANNULE) {
-            $reservation->update(['statut' => Reservation::STATUT_ANNULE]);
-            // L'observer s'occupe de la notif "reservation_cancelled"
-        }
-
-        // ── Notification aux admins ─────────────────────────────────────────
-        $clientLabel = trim((optional($reservation->client)->prenom ?? '') . ' ' . (optional($reservation->client)->nom ?? ''));
-        $montantFmt = number_format($penaliteMontant, 0, ',', ' ') . ' ' . ($reservation->devise ?? 'XOF');
-        \App\Services\NotificationService::notifyAll(
-            type:  'penalty_applied',
-            title: "Pénalité appliquée · {$montantFmt}",
-            body:  "Réservation {$reservation->reference}" . ($clientLabel ? " · {$clientLabel}" : ''),
-            url:   "/reservations/{$reservation->id}",
-            data:  ['reservation_id' => $reservation->id, 'penalite_id' => $penalite->id],
-        );
+        $penalite = $this->tracerPenalite($reservation, $data['type'], $montant, $data['motif'] ?? null, $res['avoir_id'], $res['facture_id'], $userId);
 
         return response()->json([
-            'message'   => 'Pénalité appliquée avec succès.',
-            'penalite'  => $penalite->load(['imposedBy:id,prenom,nom', 'avoir', 'facture']),
+            'message'     => 'Pénalité appliquée avec succès.',
+            'penalite'    => $penalite->load(['imposedBy:id,prenom,nom', 'avoir', 'facture']),
             'reservation' => $reservation->fresh()->load(['client', 'penalites.imposedBy:id,prenom,nom', 'penalites.avoir', 'penalites.facture']),
         ], Response::HTTP_CREATED);
     });
 }
 
+private function tracerPenalite(Reservation $reservation, string $type, float $montant, ?string $motif, ?int $avoirId, ?int $factureId, ?int $userId): \App\Models\ReservationPenalite
+{
+    $p = \App\Models\ReservationPenalite::create([
+        'reservation_id' => $reservation->id, 'imposed_by_user_id' => $userId, 'avoir_id' => $avoirId, 'facture_id' => $factureId, 'type' => $type,
+        'traitement' => $avoirId ? \App\Models\ReservationPenalite::TRAITEMENT_DEDUIT_AVOIR : ($type === 'annulation' ? \App\Models\ReservationPenalite::TRAITEMENT_RETENU_PAIEMENT : \App\Models\ReservationPenalite::TRAITEMENT_FACTURE_SEPAREE),
+        'montant' => $montant, 'motif' => $motif, 'imposed_at' => now(),
+    ]);
+    $client = trim(($reservation->client?->prenom ?? '') . ' ' . ($reservation->client?->nom ?? ''));
+    \App\Services\NotificationService::notifyAll(
+        type:  'penalty_applied',
+        title: 'Pénalité appliquée, ' . EncaissementService::money($montant),
+        body:  "Réservation {$reservation->reference}" . ($client ? ", {$client}" : ''),
+        url:   "/reservations/{$reservation->id}",
+        data:  ['reservation_id' => $reservation->id, 'penalite_id' => $p->id],
+    );
+
+    return $p;
+}
+
 /**
  * DELETE /penalites/{penalite}
- * Supprime une pénalité (admin only). Ne défait PAS l'avoir/facture associé(e)
- * — l'admin doit faire ça manuellement s'il veut tout annuler.
+ * Retire une pénalité et annule sa facture si elle n'est pas payée (responsables).
  */
 public function penaliteDestroy(Request $request, \App\Models\ReservationPenalite $penalite)
 {
     $user = $request->user();
-    if (!$user || strtolower((string) $user->role) !== 'admin') {
-        return response()->json(['message' => 'Action réservée aux administrateurs.'], 403);
+    if (!$user || !in_array(strtolower((string) $user->role), ['admin', 'owner', 'super_admin'], true)) {
+        return response()->json(['message' => 'Action réservée aux responsables.'], 403);
+    }
+    if ($penalite->reservation?->statut === Reservation::STATUT_ANNULE) {
+        return response()->json(['message' => "Cette pénalité fait partie d'une annulation : elle ne se retire pas."], 422);
+    }
+    if (($f = $penalite->facture) && $f->statut !== 'annule') {
+        if ((float) $f->paiements()->where('statut', 'recu')->sum('montant') > 0.5) {
+            return response()->json(['message' => "Cette pénalité a été payée : annulez d'abord son paiement."], 422);
+        }
+        $f->update(['statut' => 'annule', 'motif_annulation' => 'Pénalité retirée', 'annulee_le' => now(), 'annulee_par' => $user->id]);
     }
 
     $reservationId = $penalite->reservation_id;
