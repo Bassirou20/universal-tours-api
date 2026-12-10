@@ -114,6 +114,9 @@ de cette version remplie de données : `php artisan migrate --force` passe d'un 
 - **Avant les migrations**, ajouter au `.env` du serveur `SUPER_ADMIN_EMAIL=` suivi de l'email
   du compte qui pilote la plateforme. Ce compte devient super-admin (sans agence). Sans cette
   ligne, personne n'est promu et ce compte reste dans l'agence Universal Tours.
+- Si ce compte n'existe pas encore sur le serveur, le créer après les migrations (le mot de passe
+  est demandé au clavier, jamais en argument) :
+  `sudo -u www-data php artisan plateforme:super-admin adresse@exemple.com`
 - La migration `2026_05_27_000002` crée l'agence n° 1 « Universal Tours » (formule Entreprise,
   active) si elle n'existe pas, et y rattache tous les comptes et toutes les données déjà là.
   Le premier administrateur restant devient propriétaire de l'agence, les « employee »
