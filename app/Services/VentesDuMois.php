@@ -23,49 +23,84 @@ class VentesDuMois
     ];
     private const TYPES = ['billet_avion' => "Billet d'avion", 'assurance' => 'Assurance', 'hotel' => 'Hôtel', 'voiture' => 'Voiture', 'evisa' => 'Visa', 'forfait' => 'Forfait', 'evenement' => 'Événement'];
 
+    private const AVEC_RESA = ['participants', 'flightDetails', 'hotelDetails', 'carDetails', 'assuranceDetails', 'factures.paiements'];
+    private const AVEC_VISA = ['demandeurs', 'factures.paiements'];
+    private const AVEC_INSCRIPTION = ['voyageurs', 'depart.voyage', 'factures.paiements'];
+
     /** @return Collection<int, array> lignes triées par date */
     public static function lignes(Carbon $debut, Carbon $fin): Collection
     {
         $entre = [$debut->copy()->startOfDay(), $fin->copy()->endOfDay()];
-        $nom = fn ($p) => trim(($p?->prenom ?? '') . ' ' . ($p?->nom ?? ''));
+        $client = ['client' => fn ($q) => $q->withTrashed()];
 
         $resas = Reservation::query()->where('statut', Reservation::STATUT_CONFIRME)->whereBetween('created_at', $entre)
-            ->with(['client' => fn ($q) => $q->withTrashed(), 'participants', 'flightDetails', 'hotelDetails', 'carDetails', 'assuranceDetails', 'factures.paiements'])
-            ->get()->map(function (Reservation $r) use ($nom) {
-                $gens = $r->participants->sortBy('id')->map($nom)->filter()->values();
-                $v = $r->flightDetails;
-                $libelle = match ($r->type) {
-                    'billet_avion' => trim(implode('-', array_filter([$v?->ville_depart, $v?->ville_arrivee]))) ?: ($v?->compagnie ?? ''),
-                    'hotel' => (string) $r->hotelDetails?->etablissement,
-                    'voiture' => (string) $r->carDetails?->vehicule,
-                    'assurance' => (string) $r->assuranceDetails?->libelle,
-                    default => '',
-                };
-                $achat = (float) $r->montant_sous_total;
-                $frais = (float) $r->montant_taxes;
-
-                return self::ligne($r->created_at, $r->reference, self::TYPES[$r->type] ?? $r->type, $r->client, $gens, $libelle,
-                    $v?->pnr, $achat, $frais, (float) $r->montant_total, $r->factures,
-                    // Sans frais ni prix d'achat distinct (hôtel, voiture saisis au seul prix de vente), la marge n'est pas connue
-                    $frais <= 0 && ($achat <= 0 || abs($achat - (float) $r->montant_total) < 1), $r->created_by, (float) $r->montant_tva);
-            });
-
+            ->with($client + self::AVEC_RESA)->get()->map(fn (Reservation $r) => self::deResa($r));
         $visas = DemandeVisa::query()->where('statut', '!=', DemandeVisa::STATUT_ANNULE)->whereBetween('created_at', $entre)
-            ->with(['client' => fn ($q) => $q->withTrashed(), 'demandeurs', 'factures.paiements'])
-            ->get()->map(function (DemandeVisa $d) use ($nom) {
-                $n = max(1, $d->demandeurs->count());
-
-                return self::ligne($d->created_at, $d->reference, 'Visa', $d->client, $d->demandeurs->sortBy('position')->map($nom)->filter()->values(),
-                    'Visa ' . $d->pays_destination, null, (float) $d->frais_consulaires * $n, (float) $d->frais_service * $n, (float) $d->montant_total, $d->factures, false, $d->created_by, (float) $d->montant_tva);
-            });
-
+            ->with($client + self::AVEC_VISA)->get()->map(fn (DemandeVisa $d) => self::deVisa($d));
         $inscriptions = Inscription::query()->where('statut', Inscription::INSCRIT)->whereBetween('created_at', $entre)
-            ->with(['client' => fn ($q) => $q->withTrashed(), 'voyageurs', 'depart.voyage', 'factures.paiements'])
-            ->get()->map(fn (Inscription $i) => self::ligne($i->created_at, $i->reference, 'Voyage', $i->client, $i->voyageurs->sortBy('position')->map($nom)->filter()->values(),
-                trim(($i->depart?->voyage?->nom ?? 'Voyage') . ($i->depart?->date_depart ? ' du ' . Carbon::parse($i->depart->date_depart)->format('d/m/Y') : '')),
-                null, null, null, (float) $i->montant_du, $i->factures, true, $i->created_by));
+            ->with($client + self::AVEC_INSCRIPTION)->get()->map(fn (Inscription $i) => self::deInscription($i));
 
         return $resas->concat($visas)->concat($inscriptions)->sortBy(fn ($l) => $l['date'] . ' ' . $l['numero'])->values();
+    }
+
+    /**
+     * Les dernières ventes enregistrées, toutes sortes confondues (tableau de bord), les plus récentes
+     * d'abord. Mêmes lignes que l'état des ventes, avec de quoi ouvrir la fiche.
+     */
+    public static function dernieres(int $n = 6): Collection
+    {
+        $recentes = fn ($q) => $q->orderByDesc('created_at')->orderByDesc('id')->limit($n)->get();
+        $client = ['client' => fn ($q) => $q->withTrashed()];
+
+        return collect()
+            ->concat($recentes(Reservation::query()->where('statut', Reservation::STATUT_CONFIRME)->with($client + self::AVEC_RESA))
+                ->map(fn (Reservation $r) => self::deResa($r) + ['kind' => 'reservation', 'id' => $r->id, 'code' => $r->type, 'quand' => $r->created_at]))
+            ->concat($recentes(DemandeVisa::query()->where('statut', '!=', DemandeVisa::STATUT_ANNULE)->with($client + self::AVEC_VISA))
+                ->map(fn (DemandeVisa $d) => self::deVisa($d) + ['kind' => 'visa', 'id' => $d->id, 'code' => 'evisa', 'quand' => $d->created_at]))
+            ->concat($recentes(Inscription::query()->where('statut', Inscription::INSCRIT)->with($client + self::AVEC_INSCRIPTION))
+                ->map(fn (Inscription $i) => self::deInscription($i) + ['kind' => 'inscription', 'id' => $i->id, 'code' => 'voyage', 'quand' => $i->created_at]))
+            ->sortByDesc(fn ($l) => $l['quand']->format('Y-m-d H:i:s') . sprintf('%010d', $l['id']))
+            ->take($n)->values();
+    }
+
+    private static function nom($p): string
+    {
+        return trim(($p?->prenom ?? '') . ' ' . ($p?->nom ?? ''));
+    }
+
+    private static function deResa(Reservation $r): array
+    {
+        $gens = $r->participants->sortBy('id')->map(fn ($p) => self::nom($p))->filter()->values();
+        $v = $r->flightDetails;
+        $libelle = match ($r->type) {
+            'billet_avion' => trim(implode('-', array_filter([$v?->ville_depart, $v?->ville_arrivee]))) ?: ($v?->compagnie ?? ''),
+            'hotel' => (string) $r->hotelDetails?->etablissement,
+            'voiture' => (string) $r->carDetails?->vehicule,
+            'assurance' => (string) $r->assuranceDetails?->libelle,
+            default => '',
+        };
+        $achat = (float) $r->montant_sous_total;
+        $frais = (float) $r->montant_taxes;
+
+        return self::ligne($r->created_at, $r->reference, self::TYPES[$r->type] ?? $r->type, $r->client, $gens, $libelle,
+            $v?->pnr, $achat, $frais, (float) $r->montant_total, $r->factures,
+            // Sans frais ni prix d'achat distinct (hôtel, voiture saisis au seul prix de vente), la marge n'est pas connue
+            $frais <= 0 && ($achat <= 0 || abs($achat - (float) $r->montant_total) < 1), $r->created_by, (float) $r->montant_tva);
+    }
+
+    private static function deVisa(DemandeVisa $d): array
+    {
+        $n = max(1, $d->demandeurs->count());
+
+        return self::ligne($d->created_at, $d->reference, 'Visa', $d->client, $d->demandeurs->sortBy('position')->map(fn ($p) => self::nom($p))->filter()->values(),
+            'Visa ' . $d->pays_destination, null, (float) $d->frais_consulaires * $n, (float) $d->frais_service * $n, (float) $d->montant_total, $d->factures, false, $d->created_by, (float) $d->montant_tva);
+    }
+
+    private static function deInscription(Inscription $i): array
+    {
+        return self::ligne($i->created_at, $i->reference, 'Voyage', $i->client, $i->voyageurs->sortBy('position')->map(fn ($p) => self::nom($p))->filter()->values(),
+            trim(($i->depart?->voyage?->nom ?? 'Voyage') . ($i->depart?->date_depart ? ' du ' . Carbon::parse($i->depart->date_depart)->format('d/m/Y') : '')),
+            null, null, null, (float) $i->montant_du, $i->factures, true, $i->created_by);
     }
 
     private static function ligne($date, ?string $numero, string $type, $client, Collection $gens, string $libelle, ?string $pnr,

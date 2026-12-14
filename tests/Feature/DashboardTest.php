@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Agency;
 use App\Models\Client;
+use App\Models\DemandeVisa;
 use App\Models\Facture;
 use App\Models\Reservation;
 use App\Models\User;
@@ -14,7 +15,7 @@ use Tests\TestCase;
 
 /**
  * Tableau de bord : chiffres calculés sur les paiements réels (et non sur un
- * statut de facture), relances, prochains départs, isolation par agence.
+ * statut de facture), relances, dernières ventes, isolation par agence.
  */
 class DashboardTest extends TestCase
 {
@@ -74,8 +75,13 @@ class DashboardTest extends TestCase
         $this->assertSame('Fatou Sarr', $body['a_faire']['relances'][0]['client']);
         $this->assertSame(40, $body['a_faire']['relances'][0]['jours']);
 
-        $this->assertCount(1, $body['a_faire']['departs']);
-        $this->assertSame('Hôtel Test', $body['a_faire']['departs'][0]['detail']);
+        // Dernières ventes : la réservation, avec ce qui reste dû sur ses factures, sans prix d'achat ni marge
+        $this->assertCount(1, $body['a_faire']['ventes']);
+        $v = $body['a_faire']['ventes'][0];
+        $this->assertSame(['reservation', $res->id, 'hotel', 'Hôtel Test', 'Fatou Sarr'], [$v['kind'], $v['id'], $v['type'], $v['libelle'], $v['client']]);
+        $this->assertEquals([300000, 150000, 200000], [$v['total'], $v['paye'], $v['reste']]);
+        $this->assertArrayNotHasKey('frais', $v);
+        $this->assertArrayNotHasKey('achat', $v);
 
         $serie = $body['series']['encaissements_12_mois'];
         $this->assertCount(12, $serie);
@@ -87,5 +93,33 @@ class DashboardTest extends TestCase
         $vide = $this->getJson('/api/dashboard')->assertOk()->json();
         $this->assertEquals(0, $vide['kpis']['encaisse_mois']);
         $this->assertSame([], $vide['a_faire']['relances']);
+        $this->assertSame([], $vide['a_faire']['ventes']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function dernieres_ventes_les_plus_recentes_toutes_sortes(): void
+    {
+        [$agency, $owner] = $this->agencyWithOwner();
+        Tenant::set($agency->id, false);
+        $client = Client::create(['agency_id' => $agency->id, 'nom' => 'Ba', 'prenom' => 'Khady', 'telephone' => '770000002']);
+        $resa = fn (int $jours, string $statut = Reservation::STATUT_CONFIRME) => tap(Reservation::create([
+            'agency_id' => $agency->id, 'client_id' => $client->id, 'type' => Reservation::TYPE_BILLET_AVION,
+            'reference' => 'V-' . Str::random(6), 'statut' => $statut, 'montant_total' => 100000 + $jours,
+        ]), fn ($r) => $r->forceFill(['created_at' => now()->subDays($jours)])->saveQuietly());
+        $anciennes = array_map($resa, [2, 3, 4, 5, 6, 7]);
+        $resa(1, Reservation::STATUT_ANNULE);
+        $visa = DemandeVisa::create(['agency_id' => $agency->id, 'client_id' => $client->id, 'reference' => 'VIS-' . Str::random(5),
+            'pays_destination' => 'France', 'statut' => DemandeVisa::STATUT_CONSTITUTION, 'montant_total' => 90000]);
+        Tenant::reset();
+
+        $this->actingAs($owner, 'sanctum');
+        $ventes = $this->getJson('/api/dashboard')->assertOk()->json('a_faire.ventes');
+
+        // Six au plus, la plus récente d'abord ; l'annulée n'y est pas ; sans facture, le reste n'est pas connu
+        $this->assertCount(6, $ventes);
+        $this->assertSame(['visa', $visa->id, 'evisa'], [$ventes[0]['kind'], $ventes[0]['id'], $ventes[0]['type']]);
+        $this->assertSame(array_map(fn ($r) => $r->id, array_slice($anciennes, 0, 5)), array_column(array_slice($ventes, 1), 'id'));
+        $this->assertNull($ventes[1]['reste']);
+        $this->assertSame('Khady Ba', $ventes[1]['client']);
     }
 }

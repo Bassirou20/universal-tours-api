@@ -9,9 +9,9 @@ use App\Models\Paiement;
 use App\Models\Inscription;
 use App\Models\Reservation;
 use App\Models\User;
-use App\Models\VoyageDepart;
 use App\Support\FactureFilters;
 use App\Support\ReservationFilters;
+use App\Services\VentesDuMois;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
@@ -20,7 +20,7 @@ use Illuminate\Support\Carbon;
  *
  *  - kpis      : encaissé ce mois (et mois précédent), reste à encaisser,
  *                réservations du mois, visas en cours ;
- *  - a_faire   : prochains départs (7 jours), factures à relancer, visas à déposer ;
+ *  - a_faire   : dernières ventes, factures à relancer, visas à déposer ;
  *  - series    : encaissements des 12 derniers mois.
  *
  * Le chiffre d'affaires se lit sur les PAIEMENTS reçus (date_paiement) : le
@@ -61,7 +61,7 @@ class DashboardController extends Controller
                 ->where('created_at', '>=', $monthStart)->count(),
             // Ce que l'agence gagne : responsables seulement (les agents ne voient pas la marge)
             'marge_mois'              => in_array($request->user()?->role, ['owner', 'admin', 'super_admin'], true) ? (function () use ($monthStart, $today) {
-                $l = \App\Services\VentesDuMois::lignes($monthStart, $today);
+                $l = VentesDuMois::lignes($monthStart, $today);
 
                 return ['nombre' => $l->count(), 'ventes' => round((float) $l->sum('total'), 2), 'marge' => round((float) $l->whereNotNull('frais')->sum('frais'), 2),
                     'sans_marge' => $l->whereNull('frais')->count()];
@@ -71,55 +71,13 @@ class DashboardController extends Controller
             'has_reservations'        => Reservation::query()->exists() || Inscription::query()->exists(),
         ];
 
-        // ── À faire : prochains départs (vol, hôtel, voiture) ────────────────
+        // ── Dernières ventes, toutes sortes confondues (sans prix d'achat ni marge : les agents les voient) ──
         $from = $today->toDateString();
-        $to = $today->copy()->addDays(7)->toDateString();
-        $departs = Reservation::query()
-            ->with(['client:id,nom,prenom,telephone', 'flightDetails', 'hotelDetails', 'carDetails'])
-            ->where('statut', '!=', Reservation::STATUT_ANNULE)
-            ->where(fn ($w) => $w
-                ->whereHas('flightDetails', fn ($d) => $d->whereBetween('date_depart', [$from, $to]))
-                ->orWhereHas('hotelDetails', fn ($d) => $d->whereBetween('date_arrivee', [$from, $to]))
-                ->orWhereHas('carDetails', fn ($d) => $d->whereBetween('date_prise', [$from, $to]))
-                ->orWhereBetween('date_depart', [$from, $to]))
-            ->limit(30)
-            ->get()
-            ->map(function (Reservation $r) {
-                // Vol : trajet (de / vers) affiché avec une icône ; hôtel / voiture : libellé
-                $fd = $r->flightDetails;
-                [$date, $detail, $trajet] = match (true) {
-                    (bool) $fd?->date_depart              => [$fd->date_depart, null, ['de' => $fd->ville_depart, 'vers' => $fd->ville_arrivee]],
-                    (bool) $r->hotelDetails?->date_arrivee => [$r->hotelDetails->date_arrivee, $r->hotelDetails->etablissement, null],
-                    (bool) $r->carDetails?->date_prise     => [$r->carDetails->date_prise, $r->carDetails->vehicule, null],
-                    default                                 => [$r->date_depart, null, ['de' => $r->ville_depart, 'vers' => $r->ville_arrivee]],
-                };
-                if ($trajet && ! $trajet['de'] && ! $trajet['vers']) {
-                    $trajet = null;
-                }
-                return [
-                    'id'        => $r->id,
-                    'reference' => $r->reference,
-                    'type'      => $r->type,
-                    'date'      => $date ? Carbon::parse($date)->toDateString() : null,
-                    'detail'    => $detail ?: null,
-                    'trajet'    => $trajet,
-                    'client'    => $r->client ? trim(($r->client->prenom ?? '') . ' ' . ($r->client->nom ?? '')) : null,
-                    'telephone' => $r->client?->telephone,
-                ];
-            })
-            ->filter(fn ($x) => $x['date'] && $x['date'] >= $from && $x['date'] <= $to)
-            ->sortBy('date')->values()->take(6)->all();
-
-        // ── À faire : prochains départs de voyages (14 jours) ────────────────
-        $voyages = VoyageDepart::query()->with('voyage:id,nom,deleted_at')
-            ->where('statut', '!=', VoyageDepart::ANNULE)
-            ->whereBetween('date_depart', [$from, $today->copy()->addDays(14)->toDateString()])
-            ->withSum(['inscriptions as prises' => fn ($q) => $q->where('statut', Inscription::INSCRIT)], 'nb_places')
-            ->orderBy('date_depart')->limit(6)->get()
-            ->map(fn (VoyageDepart $d) => [
-                'id' => $d->id, 'nom' => $d->voyage?->nom, 'date' => $d->date_depart->toDateString(),
-                'prises' => (int) $d->prises, 'places' => $d->places,
-            ])->all();
+        $ventes = VentesDuMois::dernieres(6)->map(fn (array $l) => [
+            'kind' => $l['kind'], 'id' => $l['id'], 'reference' => $l['numero'], 'type' => $l['code'], 'date' => $l['date'],
+            'client' => $l['client'] ?: $l['voyageur'], 'libelle' => $l['libelle'] ?: null,
+            'total' => round($l['total'], 2), 'paye' => round($l['paye'], 2), 'reste' => $l['reste'] === null ? null : round($l['reste'], 2),
+        ])->all();
 
         // ── À faire : factures à relancer (les plus anciennes d'abord) ───────
         $withClient = fn ($c) => $c->withTrashed()->select('id', 'nom', 'prenom', 'telephone');
@@ -171,8 +129,7 @@ class DashboardController extends Controller
         return response()->json([
             'kpis'    => $kpis,
             'a_faire' => [
-                'departs'          => $departs,
-                'voyages'          => $voyages,
+                'ventes'           => $ventes,
                 'relances'         => $relances,
                 'visas_a_deposer'  => $visasADeposer,
                 'visas_decision'   => $visasDecision,
@@ -206,7 +163,7 @@ class DashboardController extends Controller
         };
 
         if ($debut->lte($fin)) {
-            foreach (\App\Services\VentesDuMois::lignes($debut, $fin) as $l) {
+            foreach (VentesDuMois::lignes($debut, $fin) as $l) {
                 $ajouter($l['createur_id'], 'ventes', 1);
                 $ajouter($l['createur_id'], 'vendu', (float) $l['total']);
             }
