@@ -145,6 +145,8 @@ class AuthController extends Controller
                 'role' => $user->role,
                 'actif' => $user->actif ?? 1,
                 'must_change_password' => (bool)($user->must_change_password ?? false),
+                // Sans elle, la photo de profil disparaissait à chaque reconnexion
+                'photo_url' => $user->photo_url,
             ],
         ]);
     }

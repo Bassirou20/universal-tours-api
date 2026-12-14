@@ -118,6 +118,19 @@ class PhotoProfilTest extends TestCase
         $this->assertArrayNotHasKey('photo_path', $ligne);
     }
 
+    public function test_la_photo_revient_a_la_reconnexion(): void
+    {
+        $this->actingAs($this->user, 'sanctum');
+        $this->post('/api/me/photo', ['photo' => UploadedFile::fake()->image('moi.jpg', 200, 200)], ['Accept' => 'application/json'])->assertOk();
+        $url = Storage::disk('public')->url($this->user->fresh()->photo_path);
+
+        // La réponse de connexion porte déjà la photo : le front n'a pas à recharger la page
+        $this->app['auth']->forgetGuards();
+        $r = $this->postJson('/api/login', ['email' => $this->user->email, 'password' => 'password'])->assertOk();
+        $this->assertSame($url, $r->json('user.photo_url'));
+        $this->assertArrayNotHasKey('photo_path', $r->json('user'));
+    }
+
     public function test_photo_reservee_aux_personnes_connectees(): void
     {
         $this->post('/api/me/photo', ['photo' => UploadedFile::fake()->image('moi.jpg')], ['Accept' => 'application/json'])->assertStatus(401);
