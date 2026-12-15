@@ -249,8 +249,13 @@ class UserController extends Controller
             data:  ['user_id' => $user->id],
         );
 
+        // E-mail d'invitation : le nouveau membre choisit lui-même son mot de passe
+        $invitation = self::envoyerLien($user, $request->user(), \App\Mail\InvitationMembreMail::INVITATION);
+
         // Même forme qu'avant (fiche à plat), avec le mot de passe provisoire montré une seule fois
-        return response()->json((new UserResource($user))->resolve(request()) + ($provisoire ? ['temp_password' => $provisoire] : []), 201);
+        return response()->json((new UserResource($user))->resolve(request())
+            + ($provisoire ? ['temp_password' => $provisoire] : [])
+            + ['invitation_envoyee' => $invitation], 201);
     }
 
     /**
@@ -417,12 +422,36 @@ class UserController extends Controller
             "/profile",
         );
 
+        // Le membre reçoit aussi un lien pour choisir lui-même son nouveau mot de passe
+        $lien = self::envoyerLien($user, $request->user(), \App\Mail\InvitationMembreMail::REINITIALISATION);
+
         return response()->json([
-            'message'          => 'Mot de passe réinitialisé. Transmettez-le à l\'utilisateur.',
+            'message'          => $lien
+                ? "Mot de passe réinitialisé. {$user->email} a reçu un e-mail pour en choisir un nouveau ; vous pouvez aussi lui transmettre le mot de passe provisoire."
+                : 'Mot de passe réinitialisé. Transmettez-le à l\'utilisateur.',
+            'lien_envoye'      => $lien,
             'temp_password'    => $temp,
             'user_id'          => $user->id,
             'must_change_at_next_login' => true,
         ]);
+    }
+
+    /** Envoie au membre le lien « Choisir mon mot de passe » ; false si l'e-mail n'a pas pu partir. */
+    private static function envoyerLien(User $membre, ?User $auteur, string $cas): bool
+    {
+        $agence = $membre->agency_id ? \App\Models\Agency::find($membre->agency_id) : null;
+        if (! $agence || ! $membre->email) {
+            return false;
+        }
+        try {
+            \Illuminate\Support\Facades\Mail::to($membre->email)->send(new \App\Mail\InvitationMembreMail($membre, $agence, $auteur, $cas));
+
+            return true;
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Lien « choisir mon mot de passe » non parti', ['user_id' => $membre->id, 'erreur' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     /**

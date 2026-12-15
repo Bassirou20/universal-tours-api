@@ -147,6 +147,8 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::post('clients/import-excel', [ClientController::class, 'importExcel']);
     Route::get('clients/{client}/reservations', [ClientController::class, 'reservations']);
     Route::get('clients/{client}/resume', [ClientController::class, 'resume']);
+    // Envoyer un message (modèle ou texte libre) par e-mail au client, au nom de l'agence
+    Route::post('clients/{client}/email', [\App\Http\Controllers\API\EmailClientController::class, 'envoyer'])->middleware('throttle:30,1');
 
     // Produits
     Route::get('produits/export', [ProduitController::class, 'export']);
@@ -247,7 +249,11 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     });
 
     // Cotations (voyages de groupe) et modèles réutilisables
+    Route::get('cotations/prestations', [CotationController::class, 'prestations']);
     Route::apiResource('cotations', CotationController::class);
+    Route::post('cotations/{cotation}/photo', [CotationController::class, 'uploadPhoto']);
+    Route::get('cotations/{cotation}/photo', [CotationController::class, 'showPhoto']);
+    Route::delete('cotations/{cotation}/photo', [CotationController::class, 'deletePhoto']);
     Route::post('cotations/{cotation}/dupliquer', [CotationController::class, 'dupliquer']);
     Route::post('cotations/{cotation}/convertir', [CotationController::class, 'convertir']);
     Route::get('cotations/{cotation}/pdf', [CotationController::class, 'pdf']);

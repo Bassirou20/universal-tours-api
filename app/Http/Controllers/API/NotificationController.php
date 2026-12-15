@@ -16,6 +16,7 @@ class NotificationController extends Controller
         'visas'        => ['visa_created', 'visa_granted', 'visa_refused', 'client_piece'],
         'voyages'      => ['inscription_created', 'inscription_cancelled', 'inscription_sans_acompte', 'place_liberee', 'depart_annule'],
         'compte'       => ['user_created', 'password_reset', 'subscription_activated', 'subscription_reminder',
+                           'subscription_trial_ending', 'subscription_trial_ended',
                            'subscription_past_due', 'subscription_suspended', 'platform_announcement', 'daily_summary'],
         'plateforme'   => ['new_subscriber', 'new_paid_subscriber', 'access_request', 'subscription_checkout',
                            'subscription_renewed', 'subscription_plan_changed', 'subscription_payment_failed', 'enterprise_request'],

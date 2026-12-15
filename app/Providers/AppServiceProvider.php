@@ -48,6 +48,23 @@ class AppServiceProvider extends ServiceProvider
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }
 
+        // « Mot de passe oublié » : l'e-mail mène à la page du site (/reset-password),
+        // en français et signé comme les autres e-mails de la plateforme
+        \Illuminate\Auth\Notifications\ResetPassword::toMailUsing(function ($user, string $token) {
+            $url = rtrim(config('app.frontend_url'), '/') . '/reset-password?' . http_build_query([
+                'token' => $token,
+                'email' => $user->getEmailForPasswordReset(),
+            ]);
+
+            return (new \Illuminate\Notifications\Messages\MailMessage)
+                ->subject('Choisir un nouveau mot de passe')
+                ->markdown('emails.mot-de-passe-oublie', [
+                    'prenom' => $user->prenom ?? null,
+                    'url' => $url,
+                    'minutes' => (int) config('auth.passwords.' . config('auth.defaults.passwords') . '.expire', 60),
+                ]);
+        });
+
         // Politique de mot de passe par défaut (utilisée via Password::defaults()
         // dans les règles de validation, ex. à l'inscription). Min 8 caractères,
         // au moins une lettre ET un chiffre. On reste volontairement modéré pour

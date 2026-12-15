@@ -97,6 +97,14 @@ return [
             'expire' => 60,
             'throttle' => 60,
         ],
+        // Lien « Choisir mon mot de passe » envoyé à un nouveau membre de l'équipe ou après
+        // une réinitialisation par un responsable : valable 3 jours (même table de jetons)
+        'invitations' => [
+            'provider' => 'users',
+            'table' => 'password_reset_tokens',
+            'expire' => 4320,
+            'throttle' => 0,
+        ],
     ],
 
     /*

@@ -373,8 +373,12 @@ class NotificationContext
             return [];
         }
         return [
-            'etat' => $a->status === Agency::STATUS_ACTIVE ? ['tone' => 'green', 'message' => 'Abonnement actif.']
-                : ['tone' => 'red', 'message' => 'Abonnement ' . $a->status . '.'],
+            'etat' => match (true) {
+                $a->status === Agency::STATUS_ACTIVE => ['tone' => 'green', 'message' => 'Abonnement actif.'],
+                $a->status === Agency::STATUS_TRIAL && $a->trial_ends_at?->isFuture() => ['tone' => 'amber', 'message' => "Essai gratuit jusqu'au " . self::date($a->trial_ends_at) . '.'],
+                $a->status === Agency::STATUS_TRIAL => ['tone' => 'red', 'message' => 'Essai gratuit terminé.'],
+                default => ['tone' => 'red', 'message' => 'Abonnement ' . $a->status . '.'],
+            },
             'sections' => [['titre' => 'Abonnement', 'lignes' => array_values(array_filter([
                 self::ligne('Formule', ucfirst((string) $a->plan)),
                 $a->next_billing_at ? self::ligne('Prochaine échéance', self::date($a->next_billing_at)) : null,

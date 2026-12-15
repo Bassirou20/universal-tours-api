@@ -3,36 +3,27 @@
 namespace App\Mail;
 
 use App\Models\Agency;
-use Illuminate\Bus\Queueable;
-use Illuminate\Mail\Mailable;
-use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
-use Illuminate\Mail\Mailables\Envelope;
 
-/** Lien de suivi envoyé par email au client d'une agence. */
-class LienSuiviMail extends Mailable
+/** Lien de suivi envoyé par e-mail au client d'une agence. */
+class LienSuiviMail extends MailAgence
 {
-    use Queueable;
-
     public function __construct(
-        public Agency $agence,
+        Agency $agence,
         public string $nomClient,
         public string $reference,
         public string $url,
     ) {
+        parent::__construct($agence);
     }
 
-    public function envelope(): Envelope
+    protected function sujet(): string
     {
-        return new Envelope(
-            from: new Address((string) config('mail.from.address'), (string) $this->agence->name),
-            replyTo: $this->agence->email_contact ? [new Address($this->agence->email_contact, (string) $this->agence->name)] : [],
-            subject: "Suivi de votre dossier {$this->reference}",
-        );
+        return "Suivez votre dossier {$this->reference} en ligne";
     }
 
     public function content(): Content
     {
-        return new Content(markdown: 'emails.lien-suivi');
+        return new Content(markdown: 'emails.lien-suivi', with: ['expediteur' => $this->expediteur()]);
     }
 }

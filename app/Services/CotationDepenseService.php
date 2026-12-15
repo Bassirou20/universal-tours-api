@@ -34,14 +34,19 @@ class CotationDepenseService
             return 0;
         }
 
+        // Montant de chaque ligne dans la formule choisie (nuits, chambres, véhicules, euros compris)
         $calcul = $cotation->calcul();
         $n = 0;
-        foreach ($cotation->lignes as $l) {
+        foreach ($cotation->lignes->values() as $i => $l) {
+            $montant = $calcul['montants'][$i] ?? null;
+            if ($montant === null) {
+                continue; // ligne d'une autre formule
+            }
             $n += self::ajouter($cotation, $depart, $inscription, [
                 'libelle'         => $l->prestation,
                 'categorie'       => self::CATEGORIES[$l->categorie] ?? 'autre',
                 'fournisseur_nom' => $l->fournisseur,
-                'montant'         => $l->cout_unitaire * $l->quantite * ($l->type === 'fixe' ? 1 : $calcul['voyageurs']),
+                'montant'         => $montant,
             ]);
         }
         $n += self::ajouter($cotation, $depart, $inscription, [

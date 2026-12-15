@@ -28,7 +28,7 @@ blockquote {
 }
 
 a {
-    color: #3869d4;
+    color: #265ef2;
 }
 
 a img {
@@ -145,6 +145,49 @@ img {
     width: 570px;
 }
 
+/* En-tête au nom d'une agence */
+
+.entete-agence {
+    color: #1a2b4c;
+    font-size: 22px;
+    font-weight: bold;
+}
+
+/* Signature */
+
+.signature {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    border-top: 1px solid #e8e5ef;
+    margin-top: 28px;
+    padding-top: 20px;
+    width: 100%;
+}
+
+.signature-logo {
+    padding: 2px 14px 0 0;
+    vertical-align: top;
+    width: 48px;
+}
+
+.signature-texte {
+    color: #4a5568;
+    font-size: 14px;
+    line-height: 21px;
+    vertical-align: top;
+}
+
+.signature-nom {
+    color: #1a2b4c;
+    font-size: 15px;
+    font-weight: bold;
+}
+
+.signature-texte a {
+    color: #265ef2;
+    text-decoration: none;
+}
+
 /* Subcopy */
 
 .subcopy {
@@ -155,6 +198,10 @@ img {
 
 .subcopy p {
     font-size: 14px;
+}
+
+.subcopy a {
+    word-break: break-all;
 }
 
 /* Footer */
@@ -232,11 +279,11 @@ img {
 
 .button-blue,
 .button-primary {
-    background-color: #2d3748;
-    border-bottom: 8px solid #2d3748;
-    border-left: 18px solid #2d3748;
-    border-right: 18px solid #2d3748;
-    border-top: 8px solid #2d3748;
+    background-color: #265ef2;
+    border-bottom: 8px solid #265ef2;
+    border-left: 18px solid #265ef2;
+    border-right: 18px solid #265ef2;
+    border-top: 8px solid #265ef2;
 }
 
 .button-green,
@@ -260,18 +307,18 @@ img {
 /* Panels */
 
 .panel {
-    border-left: #2d3748 solid 4px;
+    border-left: #265ef2 solid 4px;
     margin: 21px 0;
 }
 
 .panel-content {
-    background-color: #edf2f7;
-    color: #718096;
+    background-color: #f0f4ff;
+    color: #1a2b4c;
     padding: 16px;
 }
 
 .panel-content p {
-    color: #718096;
+    color: #1a2b4c;
 }
 
 .panel-item {

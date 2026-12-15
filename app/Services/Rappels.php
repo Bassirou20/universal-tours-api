@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Client;
+use App\Models\Cotation;
 use App\Models\DemandeVisa;
 use App\Models\Facture;
 use App\Models\Inscription;
@@ -21,6 +22,7 @@ use Illuminate\Support\Collection;
  *                 (après le départ si le retour n'est pas connu) ;
  *  - devis      : réservation encore en attente, départ dans 15 jours ou moins ;
  *  - visas      : visa pas encore décidé, départ dans 15 jours ou moins ;
+ *  - cotations  : proposition envoyée sans réponse depuis 3 jours ou plus, encore valable ;
  *  - echeances  : paiement en plusieurs fois, une échéance pas payée qui tombe dans 7 jours
  *                 ou moins, ou déjà passée (l'agence prévient le client, rien ne part seul) ;
  *  - relancer   : clients partis l'an dernier dans les 30 prochains jours de l'année, sans
@@ -38,11 +40,12 @@ class Rappels
     public const JOURS_DEVIS = 15;
     public const JOURS_VISA = 15;
     public const JOURS_ECHEANCE = 7;
+    public const JOURS_COTATION = Cotation::JOURS_RELANCE;
     public const FENETRE_RELANCE = 30;
     public const JOURS_SANS_VENTE = 90;
 
     /** Catégories de la notification quotidienne ; « relancer » part le lundi. */
-    public const URGENTS = ['reste', 'echeances', 'passeports', 'devis', 'visas'];
+    public const URGENTS = ['reste', 'echeances', 'passeports', 'devis', 'visas', 'cotations'];
 
     private const LIMITE = 500;
     private const LIMITE_RELANCE = 100;
@@ -70,6 +73,7 @@ class Rappels
             'passeports' => self::passeports($proches),
             'devis'      => self::devis($proches, $aujourdhui),
             'visas'      => self::visas($proches, $aujourdhui),
+            'cotations'  => self::cotations($aujourdhui),
         ];
     }
 
@@ -84,6 +88,7 @@ class Rappels
             'jours_reste' => self::JOURS_RESTE, 'jours_passeport' => self::JOURS_PASSEPORT,
             'mois_validite' => self::MOIS_VALIDITE, 'jours_devis' => self::JOURS_DEVIS,
             'jours_visa' => self::JOURS_VISA, 'jours_echeance' => self::JOURS_ECHEANCE, 'fenetre_relance' => self::FENETRE_RELANCE,
+            'jours_cotation' => self::JOURS_COTATION,
             'jours_sans_vente' => self::JOURS_SANS_VENTE,
         ];
     }
@@ -142,6 +147,30 @@ class Rappels
             })
             ->filter()
             ->sortBy([['en_retard', 'desc'], ['date', 'asc'], ['cle', 'asc']])
+            ->values()->all();
+    }
+
+    /** Propositions envoyées depuis 3 jours ou plus, sans réponse, encore valables. */
+    private static function cotations(Carbon $aujourdhui): array
+    {
+        $limite = $aujourdhui->copy()->subDays(self::JOURS_COTATION)->endOfDay();
+
+        return Cotation::query()
+            ->where('statut', 'envoyee')->whereNull('inscription_id')->whereNull('reservation_id')
+            ->whereNotNull('envoyee_le')->where('envoyee_le', '<=', $limite)
+            ->where(fn ($w) => $w->whereNull('valide_jusqu_au')->orWhereDate('valide_jusqu_au', '>=', $aujourdhui->toDateString()))
+            ->with(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom', 'telephone', 'passeport_expiration')])
+            ->orderBy('envoyee_le')->limit(self::LIMITE)->get()
+            ->map(fn (Cotation $c) => [
+                'source' => 'cotation', 'id' => $c->id, 'url' => "/cotations/{$c->id}", 'reference' => $c->reference,
+                'type' => 'cotation', 'date' => $c->envoyee_le->toDateString(), 'retour' => null,
+                'detail' => $c->titre, 'trajet' => null,
+                ...self::client($c->client),
+                'cle'        => "cotation:{$c->id}",
+                'montant'    => round((float) $c->prix_total, 2),
+                'jours'      => (int) $c->envoyee_le->copy()->startOfDay()->diffInDays($aujourdhui),
+                'expiration' => $c->valide_jusqu_au?->toDateString(),
+            ])
             ->values()->all();
     }
 
@@ -368,6 +397,7 @@ class Rappels
         'passeports' => ['passeport à vérifier', 'passeports à vérifier'],
         'devis'      => ['devis pas encore confirmé', 'devis pas encore confirmés'],
         'visas'      => ['visa pas encore obtenu', 'visas pas encore obtenus'],
+        'cotations'  => ['cotation à relancer', 'cotations à relancer'],
     ];
 
     /** « 2 départs avec un reste à payer, 1 passeport à vérifier » */

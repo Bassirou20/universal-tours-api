@@ -1,30 +1,32 @@
 <x-mail::message>
 # Nouvelle agence inscrite
 
-Une nouvelle agence vient de créer son compte sur Hironda.
+**{{ $agency->name }}** vient de créer son compte et commence son essai gratuit.
 
-## Détails de l'agence
-
-- **Nom :** {{ $agency->name }}
-- **Préfixe :** `{{ $agency->ref_prefix }}`
-- **Formule :** {{ \App\Services\SubscriptionService::nom($agency->plan) }} ({{ $agency->status }})
+<x-mail::table>
+| | |
+|:--|:--|
+| Agence | {{ $agency->name }} |
+| Préfixe | {{ $agency->ref_prefix }} |
+| Formule | {{ \App\Services\SubscriptionService::nom($agency->plan) }} |
 @if($createdAt)
-- **Inscrite le :** {{ \Carbon\Carbon::parse($createdAt)->locale('fr')->isoFormat('LLL') }}
+| Inscrite le | {{ \Carbon\Carbon::parse($createdAt)->locale('fr')->isoFormat('LLL') }} |
 @endif
-
-## Propriétaire
-
-- **Nom :** {{ $owner->prenom }} {{ $owner->nom }}
-- **Email :** {{ $owner->email }}
+@if($agency->trial_ends_at)
+| Fin de l'essai | {{ $agency->trial_ends_at->locale('fr')->isoFormat('LL') }} |
+@endif
+| Responsable | {{ trim($owner->prenom . ' ' . $owner->nom) }} |
+| E-mail | {{ $owner->email }} |
 @if($agency->phone)
-- **Téléphone :** {{ $agency->phone }}
+| Téléphone | {{ $agency->phone }} |
 @endif
+</x-mail::table>
 
-<x-mail::button :url="$adminUrl" color="primary">
-Voir dans l'admin
+<x-mail::button :url="$adminUrl">
+Voir l'agence
 </x-mail::button>
 
-À surveiller : conversion de l'essai en abonnement payant d'ici la fin de la période d'essai.
+À faire : un appel de bienvenue dans les premiers jours aide l'agence à démarrer et à s'abonner avant la fin de l'essai.
 
-**Hironda — Notifications plateforme**
+**Hironda, notifications de la plateforme**
 </x-mail::message>

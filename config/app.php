@@ -63,6 +63,12 @@ return [
     // Adresse du site (liens envoyés par email aux clients et aux agences)
     'frontend_url' => env('APP_FRONTEND_URL', 'http://localhost:5173'),
 
+    // Coordonnées de Hironda, reprises dans la signature des e-mails de la plateforme
+    'contact' => [
+        'telephones' => env('HIRONDA_TELEPHONES', '71 196 36 17 / 77 579 96 01'),
+        'email' => env('HIRONDA_EMAIL_CONTACT', 'contact@hironda.com'),
+    ],
+
     'asset_url' => env('ASSET_URL'),
 
     /*

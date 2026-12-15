@@ -4,7 +4,6 @@ namespace App\Http\Controllers\API;
 
 use App\Exceptions\GoogleIdentiteInvalide;
 use App\Http\Controllers\Controller;
-use App\Mail\WelcomeAgencyMail;
 use App\Models\ActivityLog;
 use App\Models\User;
 use App\Services\GoogleIdentite;
@@ -178,11 +177,9 @@ public function me(Request $request)
             $user->forceFill(['email_verification_token' => Str::random(48)])->save();
         }
 
-        $agency = $user->agency; // relation BelongsTo
-
         try {
             Mail::to($user->email)->send(
-                new WelcomeAgencyMail($agency, $user, $user->email_verification_token)
+                new \App\Mail\ConfirmationAdresseMail($user, $user->email_verification_token)
             );
         } catch (\Throwable $e) {
             Log::warning('Resend verification email failed', [
@@ -255,14 +252,18 @@ public function me(Request $request)
         ]);
 
         // Password::reset() vérifie que le token correspond à l'email en BD et qu'il n'a pas expiré
-        $status = Password::reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
-            function (User $user, string $password) {
-                $user->forceFill(['password' => Hash::make($password)])->save();
-                // Révoquer tous les tokens Sanctum existants pour forcer une reconnexion
-                $user->tokens()->delete();
-            }
-        );
+        $nouveau = function (User $user, string $password) {
+            // Le mot de passe vient d'être choisi par l'utilisateur lui-même : plus rien à changer
+            $user->forceFill(['password' => Hash::make($password), 'must_change_password' => false])->save();
+            // Révoquer tous les tokens Sanctum existants pour forcer une reconnexion
+            $user->tokens()->delete();
+        };
+        $champs = $request->only('email', 'password', 'password_confirmation', 'token');
+        $status = Password::reset($champs, $nouveau);
+        // Lien d'invitation d'un membre (ou de réinitialisation par un responsable) : valable 3 jours
+        if ($status === Password::INVALID_TOKEN) {
+            $status = Password::broker('invitations')->reset($champs, $nouveau);
+        }
 
         if ($status !== Password::PASSWORD_RESET) {
             return response()->json([

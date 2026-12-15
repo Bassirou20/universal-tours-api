@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Agency;
+use App\Models\User;
+
+/**
+ * Ce qu'un e-mail d'une agence à son client montre d'elle : nom, logo, coordonnées,
+ * et l'adresse où arrivent les réponses (celle de l'agence, sinon celle du propriétaire).
+ */
+class ExpediteurAgence
+{
+    /** @return array{nom: string, logo: ?string, telephone: ?string, email: ?string, adresse: ?string} */
+    public static function pour(Agency $agence): array
+    {
+        $logo = (string) $agence->logo_url;
+
+        return [
+            'nom' => (string) $agence->name,
+            // Le logo s'affiche depuis son adresse publique, seulement en https (ou en local)
+            'logo' => $logo !== '' && (str_starts_with($logo, 'https://') || ! app()->isProduction()) ? $logo : null,
+            'telephone' => $agence->phone ?: null,
+            'email' => self::reponses($agence),
+            'adresse' => $agence->address ?: null,
+        ];
+    }
+
+    /** L'adresse où le client répond : jamais celle de Hironda. */
+    public static function reponses(Agency $agence): ?string
+    {
+        if ($agence->email_contact) {
+            return $agence->email_contact;
+        }
+        $proprietaire = $agence->owner_id ? User::find($agence->owner_id) : null;
+
+        return $proprietaire?->email
+            ?: User::where('agency_id', $agence->id)->where('role', User::ROLE_OWNER)->value('email');
+    }
+}

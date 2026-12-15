@@ -193,6 +193,10 @@ class SubscriptionService
         if ($isFirstSubscription) {
             self::envoyerEmailPremierAbonnement($agency, $payment);
         }
+
+        // Reçu au propriétaire de l'agence, après la réponse (le paiement est déjà enregistré)
+        $agencePayee = $agency;
+        defer(fn () => \App\Mail\AbonnementMail::envoyer($agencePayee, \App\Mail\AbonnementMail::RECU, $payment->fresh()));
     }
 
     /**

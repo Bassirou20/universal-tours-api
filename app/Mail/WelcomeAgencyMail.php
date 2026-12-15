@@ -32,7 +32,9 @@ class WelcomeAgencyMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Bienvenue chez Hironda, ' . $this->user->prenom . ' !',
+            subject: $this->user->email_verified_at
+                ? 'Bienvenue sur Hironda, votre agence est prête'
+                : 'Bienvenue sur Hironda : confirmez votre adresse e-mail',
         );
     }
 

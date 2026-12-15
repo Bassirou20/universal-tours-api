@@ -13,13 +13,13 @@ use Illuminate\Validation\Rule;
 class CotationReglages
 {
     public const MODES = ['pct', 'personne', 'groupe'];
-    public const OPTIONS = ['frais_dossier', 'imprevus', 'commission', 'gratuites', 'arrondi', 'euros'];
+    public const OPTIONS = ['frais_dossier', 'imprevus', 'commission', 'gratuites', 'arrondi', 'euros', 'enfants', 'individuelles'];
 
     /** Nouvelle agence : la version simple. */
     public const DEFAUT = [
         'gain_mode'      => 'pct',
         'gain_valeur'    => 0,
-        'options'        => ['frais_dossier' => false, 'imprevus' => false, 'commission' => false, 'gratuites' => false, 'arrondi' => true, 'euros' => false],
+        'options'        => ['frais_dossier' => false, 'imprevus' => false, 'commission' => false, 'gratuites' => false, 'arrondi' => true, 'euros' => false, 'enfants' => true, 'individuelles' => true],
         'frais_dossier'  => 0,
         'imprevus'       => 0,
         'commission_pct' => 0,
@@ -33,7 +33,7 @@ class CotationReglages
     public const HISTORIQUES = [
         'gain_mode'      => 'pct',
         'gain_valeur'    => 18,
-        'options'        => ['frais_dossier' => true, 'imprevus' => true, 'commission' => true, 'gratuites' => true, 'arrondi' => true, 'euros' => true],
+        'options'        => ['frais_dossier' => true, 'imprevus' => true, 'commission' => true, 'gratuites' => true, 'arrondi' => true, 'euros' => true, 'enfants' => true, 'individuelles' => true],
         'frais_dossier'  => 75000,
         'imprevus'       => 50000,
         'commission_pct' => 0,

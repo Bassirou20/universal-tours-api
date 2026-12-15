@@ -1,54 +1,41 @@
 <x-mail::message>
-# Bienvenue {{ $user->prenom }} ! 
+# Bienvenue sur Hironda, {{ $user->prenom }}
 
-Votre agence **{{ $agency->name }}** est officiellement créée sur Hironda.
-
-## Vous y êtes presque
-
-Vous bénéficiez de **{{ config('billing.trial_days') }} jours d'essai gratuit**, sans carte bancaire requise.
-
-@if($trialEndsAt)
-**Fin de l'essai :** {{ \Carbon\Carbon::parse($trialEndsAt)->locale('fr')->isoFormat('LL') }}
-@endif
+Votre agence **{{ $agency->name }}** est prête. Vous profitez de **{{ config('billing.trial_days') }} jours d'essai gratuit**@if($trialEndsAt), jusqu'au **{{ \Carbon\Carbon::parse($trialEndsAt)->locale('fr')->isoFormat('LL') }}**@endif, sans carte bancaire.
 
 @unless($user->email_verified_at)
-## Confirmez votre email
+## 1. Confirmez votre adresse e-mail
 
-Pour sécuriser votre compte et débloquer toutes les fonctionnalités, confirmez votre adresse email en cliquant ci-dessous :
+Un clic suffit. Tant qu'elle n'est pas confirmée, vous pouvez consulter l'application mais pas enregistrer de nouvelles opérations.
 
-<x-mail::button :url="$verifyUrl" color="primary">
-Confirmer mon email
+<x-mail::button :url="$verifyUrl">
+Confirmer mon adresse
 </x-mail::button>
+
+## 2. Vos premiers pas
 @else
-Vous vous connectez avec votre compte Google : votre adresse est déjà confirmée.
+## Vos premiers pas
 @endunless
 
-## Récap de votre agence
+1. **Votre agence** : ajoutez votre logo, votre téléphone et votre adresse. Ils apparaîtront sur vos factures et vos devis.
+2. **Vos clients** : enregistrez vos premiers clients.
+3. **Une réservation** : créez-en une pour voir la facture et le suivi des paiements.
+4. **Votre équipe** : invitez vos collègues, chacun avec ses propres accès.
 
-- **Nom :** {{ $agency->name }}
-- **Préfixe :** `{{ $agency->ref_prefix }}` (utilisé sur vos références/factures)
-- **Email du compte :** {{ $user->email }}
-- **Espace de travail :** [{{ str_replace(['http://', 'https://'], '', $dashboardUrl) }}]({{ $dashboardUrl }})
+<x-mail::panel>
+**Agence :** {{ $agency->name }}<br>
+**Préfixe des références :** {{ $agency->ref_prefix }}<br>
+**Identifiant de connexion :** {{ $user->email }}<br>
+**Adresse de l'application :** [{{ str_replace(['http://', 'https://'], '', $dashboardUrl) }}]({{ $dashboardUrl }})
+</x-mail::panel>
 
-## Pour bien commencer
+Une question, un doute ? Répondez simplement à cet e-mail ou appelez-nous : nous vous aidons à démarrer.
 
-Voici les 4 étapes recommandées :
-
-1. **Personnalisez votre agence** — uploadez votre logo, choisissez vos couleurs
-2. **Ajoutez vos vrais clients** — supprimez les clients de démo
-3. **Créez votre 1ère réservation** — testez le flux complet
-4. **Invitez votre équipe** — jusqu'à 10 utilisateurs pendant l'essai
-
-## Besoin d'aide ?
-
-Répondez simplement à cet email — nous lisons toutes les réponses.
-
-À très vite,
-**L'équipe Hironda**
+<x-mail::signature />
 
 @unless($user->email_verified_at)
 <x-mail::subcopy>
-Si le bouton ne fonctionne pas, copiez-collez ce lien dans votre navigateur :
+Si le bouton ne s'ouvre pas, copiez ce lien dans votre navigateur :
 [{{ $verifyUrl }}]({{ $verifyUrl }})
 </x-mail::subcopy>
 @endunless

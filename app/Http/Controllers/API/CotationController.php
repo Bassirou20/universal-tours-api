@@ -13,7 +13,10 @@ use App\Support\CotationReglages;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -118,18 +121,27 @@ class CotationController extends Controller
         ]);
 
         $copy = DB::transaction(function () use ($cotation, $data) {
-            $copy = $cotation->replicate(['reference', 'reservation_id', 'inscription_id', 'prix_par_pax', 'prix_total']);
+            $copy = $cotation->replicate(['reference', 'reservation_id', 'inscription_id', 'prix_par_pax', 'prix_total', 'envoyee_le', 'formule_choisie', 'photo_path']);
             $copy->statut    = 'brouillon';
             $copy->titre     = $data['titre'] ?? $cotation->titre;
             $copy->client_id = array_key_exists('client_id', $data) ? $data['client_id'] : $cotation->client_id;
             $copy->valide_jusqu_au = null; // l'ancienne date de validité n'a plus de sens
             $copy->save();
             $this->assignReference($copy);
+            // La copie a sa propre photo : retirer l'une ne retire pas l'autre
+            if ($source = $cotation->photo_path) {
+                $disque = Storage::disk('local');
+                if ($disque->exists($source)) {
+                    $chemin = $this->cheminPhoto($copy);
+                    $disque->copy($source, $chemin);
+                    $copy->forceFill(['photo_path' => $chemin])->saveQuietly();
+                }
+            }
 
             foreach ($cotation->lignes as $l) {
                 $copy->lignes()->create($l->only([
-                    'position', 'categorie', 'prestation', 'fournisseur', 'unite',
-                    'quantite', 'cout_unitaire', 'type', 'statut', 'note',
+                    'position', 'categorie', 'prestation', 'fournisseur', 'unite', 'quantite', 'cout_unitaire', 'devise',
+                    'type', 'capacite', 'cout_enfant', 'cout_individuelle', 'formule', 'statut', 'note',
                 ]));
             }
             $copy->refreshPrix();
@@ -144,7 +156,7 @@ class CotationController extends Controller
      * Le client accepte : voyage sur mesure, départ privé et inscription (place, prix figé,
      * facture), plus les dépenses prévues. La cotation devient « acceptée ».
      */
-    public function convertir(Cotation $cotation)
+    public function convertir(Request $request, Cotation $cotation)
     {
         $deja = fn (?Cotation $c) => $c && ($c->inscription_id || $c->reservation_id);
         if ($deja($cotation)) {
@@ -163,34 +175,52 @@ class CotationController extends Controller
             ], 422);
         }
 
+        // Plusieurs formules : le client en a choisi une
+        $formules = $cotation->formulesActives();
+        $formule = null;
+        if ($formules) {
+            $cles = array_column($formules, 'cle');
+            $formule = $request->input('formule');
+            if (! in_array($formule, $cles, true)) {
+                return response()->json([
+                    'message' => 'Indiquez la formule choisie par le client.',
+                    'errors'  => ['formule' => ['Indiquez la formule choisie par le client.']],
+                ], 422);
+            }
+        }
+
         $depenses = 0;
-        $inscription = DB::transaction(function () use ($cotation, $deja, &$depenses) {
+        $inscription = DB::transaction(function () use ($cotation, $deja, $formule, &$depenses) {
             // Deux clics simultanés ne créent pas deux inscriptions
             $verrou = Cotation::whereKey($cotation->id)->lockForUpdate()->first();
             abort_if($deja($verrou), 422, 'Cette cotation a déjà été acceptée.');
+            if ($formule) {
+                $cotation->forceFill(['formule_choisie' => $formule])->save();
+            }
             $cotation->loadMissing('lignes');
             $calcul = $cotation->calcul();
 
+            $nom = $cotation->titre . ($calcul['nom'] ? " ({$calcul['nom']})" : '');
             $voyage = Voyage::create([
-                'categorie' => 'Sur mesure', 'nom' => mb_substr($cotation->titre, 0, 150), 'destination' => $cotation->destination ? mb_substr($cotation->destination, 0, 150) : null,
+                'categorie' => 'Sur mesure', 'nom' => mb_substr($nom, 0, 150), 'destination' => $cotation->destination ? mb_substr($cotation->destination, 0, 150) : null,
+                'duree' => count((array) $cotation->programme) ? mb_substr(count($cotation->programme) . ' jours', 0, 50) : null,
+                'description' => $this->programmeTexte($cotation),
                 'inclus' => $cotation->inclus, 'conditions' => $cotation->conditions, 'actif' => false, 'sur_mesure' => true,
             ]);
             $depart = $voyage->departs()->create([
                 'date_depart' => $cotation->date_debut, 'date_retour' => $cotation->date_fin, 'prive' => true, 'places' => null,
             ]);
-            // Payants au prix par personne, gratuités à 0 ; le total est celui de la cotation
+            // Un tarif par sorte de voyageur, gratuités à 0 : le total est celui de la cotation
             $lignes = [];
-            $exact = abs($calcul['prix_par_pax'] * $cotation->pax_payants - $calcul['prix_total']) < 0.5;
-            $ajouter = function (string $libelle, float $prix, int $personnes, int $quantite) use ($voyage, &$lignes) {
-                $lignes[] = ['tarif_id' => $voyage->tarifs()->create(compact('libelle', 'prix', 'personnes') + ['actif' => true])->id, 'quantite' => $quantite];
+            $ajouter = function (string $libelle, float $prix, int $quantite) use ($voyage, &$lignes) {
+                if ($quantite > 0) {
+                    $lignes[] = ['tarif_id' => $voyage->tarifs()->create(compact('libelle', 'prix') + ['personnes' => 1, 'actif' => true])->id, 'quantite' => $quantite];
+                }
             };
-            $ajouter('Voyageur', $exact ? $calcul['prix_par_pax'] : 0, 1, (int) $cotation->pax_payants);
-            if (! $exact) {
-                $ajouter('Prix du groupe', $calcul['prix_total'], 0, 1);
-            }
-            if ($cotation->gratuites > 0) {
-                $ajouter('Gratuité', 0, 1, (int) $cotation->gratuites);
-            }
+            $ajouter($calcul['enfants'] || $calcul['individuelles'] ? 'Adulte' : 'Voyageur', $calcul['prix_par_pax'], $calcul['pax_payants'] - $calcul['individuelles']);
+            $ajouter('Adulte en chambre individuelle', $calcul['prix_individuelle'], $calcul['individuelles']);
+            $ajouter('Enfant', $calcul['prix_enfant'], $calcul['enfants']);
+            $ajouter('Gratuité', 0, $calcul['gratuites']);
 
             $inscription = InscriptionService::creer([
                 'depart_id' => $depart->id, 'client_id' => $cotation->client_id, 'lignes' => $lignes, 'cle' => "cotation-{$cotation->id}",
@@ -198,6 +228,7 @@ class CotationController extends Controller
             ], (int) $cotation->agency_id, auth()->id());
             $depenses = CotationDepenseService::creer($cotation, $depart, $inscription);
             $cotation->update(['inscription_id' => $inscription->id, 'statut' => 'acceptee']);
+            $cotation->refreshPrix();
 
             return $inscription;
         });
@@ -217,23 +248,162 @@ class CotationController extends Controller
         $agency = Agency::find($cotation->agency_id);
 
         $pdf = Pdf::loadView('pdf.cotation', [
-            'cotation' => $cotation,
-            'calcul'   => $cotation->calcul(),
-            'agency'   => $agency,
-            'logoPath' => $agency?->logoFilePath(),
+            'cotation'  => $cotation,
+            'calcul'    => $cotation->calcul(),
+            'agency'    => $agency,
+            'logoPath'  => $agency?->logoFilePath(),
+            'photoPath' => $cotation->photoFilePath(),
         ])->setPaper('a4');
 
         $name = $cotation->reference ?: $cotation->id;
         return $pdf->stream("proposition-{$name}.pdf", ['Attachment' => false]);
     }
 
+    /**
+     * GET /cotations/prestations?q=
+     * Prestations déjà chiffrées par l'agence, la plus récente d'abord : un clic remplit la ligne.
+     */
+    public function prestations(Request $request)
+    {
+        $q = trim((string) $request->get('q'));
+        $lignes = CotationLigne::query()
+            ->when($q !== '', fn ($w) => $w->where(fn ($o) => $o->where('prestation', 'like', '%' . $q . '%')->orWhere('fournisseur', 'like', '%' . $q . '%')))
+            ->orderByDesc('id')->limit(300)
+            ->get(['prestation', 'fournisseur', 'categorie', 'cout_unitaire', 'devise', 'type', 'capacite', 'unite', 'cout_enfant', 'cout_individuelle']);
+
+        // Une suggestion par prestation et fournisseur : le dernier prix connu
+        $vues = [];
+        $out = [];
+        foreach ($lignes as $l) {
+            $cle = mb_strtolower(trim($l->prestation)) . '|' . mb_strtolower(trim((string) $l->fournisseur));
+            if (isset($vues[$cle])) {
+                continue;
+            }
+            $vues[$cle] = true;
+            $out[] = $l->toArray();
+            if (count($out) >= 12) {
+                break;
+            }
+        }
+
+        return response()->json(['data' => $out]);
+    }
+
+    /** POST /cotations/{cotation}/photo — photo ou affiche en tête de la proposition (8 Mo au plus). */
+    public function uploadPhoto(Request $request, Cotation $cotation)
+    {
+        $request->validate([
+            'photo' => 'required|file|mimes:png,jpg,jpeg,webp|mimetypes:image/png,image/jpeg,image/webp|max:8192',
+        ], [
+            'photo.required'  => 'Choisissez une photo.',
+            'photo.mimes'     => 'Formats acceptés : PNG, JPG ou WebP.',
+            'photo.mimetypes' => 'Formats acceptés : PNG, JPG ou WebP.',
+            'photo.max'       => 'La photo ne doit pas dépasser 8 Mo.',
+        ]);
+
+        $jpeg = $this->photoReduite($request->file('photo')->getRealPath());
+        if ($jpeg === null) {
+            throw ValidationException::withMessages(['photo' => 'Cette image ne peut pas être lue.']);
+        }
+
+        $disque = Storage::disk('local');
+        $ancien = $cotation->photo_path;
+        $chemin = $this->cheminPhoto($cotation);
+        $disque->put($chemin, $jpeg);
+        $cotation->forceFill(['photo_path' => $chemin])->saveQuietly();
+        if ($ancien && $ancien !== $chemin) {
+            $disque->delete($ancien);
+        }
+
+        return response()->json(['message' => 'Photo enregistrée.', 'a_photo' => true]);
+    }
+
+    /** GET /cotations/{cotation}/photo */
+    public function showPhoto(Cotation $cotation)
+    {
+        $chemin = $cotation->photoFilePath();
+        if (! $chemin) {
+            return response()->json(['message' => 'Aucune photo.'], 404);
+        }
+
+        return response()->file($chemin, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store']);
+    }
+
+    /** DELETE /cotations/{cotation}/photo */
+    public function deletePhoto(Cotation $cotation)
+    {
+        if ($cotation->photo_path) {
+            Storage::disk('local')->delete($cotation->photo_path);
+            $cotation->forceFill(['photo_path' => null])->saveQuietly();
+        }
+
+        return response()->json(['message' => 'Photo retirée.', 'a_photo' => false]);
+    }
+
     // ────────────────────────────────────────────────────────────────────────
+
+    private function cheminPhoto(Cotation $cotation): string
+    {
+        return sprintf('cotation-photos/agency-%d-cotation-%d-%s.jpg', $cotation->agency_id, $cotation->id, Str::random(16));
+    }
+
+    /** JPEG de 1600 px de large au plus : le PDF reste léger. */
+    private function photoReduite(string $source): ?string
+    {
+        $donnees = @file_get_contents($source);
+        $img = $donnees !== false ? @imagecreatefromstring($donnees) : false;
+        if (! $img) {
+            return null;
+        }
+        $l = imagesx($img);
+        if ($l > 1600) {
+            $img = imagescale($img, 1600) ?: $img;
+        }
+        ob_start();
+        imagejpeg($img, null, 82);
+        imagedestroy($img);
+
+        return (string) ob_get_clean();
+    }
+
+    /** « Jour 1 : Dakar – Saloum » suivi du texte, pour la fiche du voyage sur mesure. */
+    private function programmeTexte(Cotation $cotation): ?string
+    {
+        $jours = collect((array) $cotation->programme)->values()->map(function ($j, $i) {
+            $titre = trim((string) ($j['titre'] ?? ''));
+            $texte = trim((string) ($j['texte'] ?? ''));
+
+            return trim('Jour ' . ($i + 1) . ($titre !== '' ? " : {$titre}" : '') . ($texte !== '' ? "\n{$texte}" : ''));
+        });
+
+        return $jours->isEmpty() ? null : mb_substr($jours->implode("\n\n"), 0, 10000);
+    }
+
+    /** Formules (deux ou plus, sinon aucune) et programme (jours non vides), tels qu'enregistrés. */
+    private function normaliser(array $data): array
+    {
+        if (array_key_exists('formules', $data)) {
+            $f = array_values(array_map(fn ($x) => [
+                'cle' => (string) $x['cle'], 'nom' => trim((string) ($x['nom'] ?? '')),
+                'prix_impose' => isset($x['prix_impose']) && $x['prix_impose'] !== '' ? (float) $x['prix_impose'] : null,
+            ], (array) ($data['formules'] ?? [])));
+            $data['formules'] = count($f) >= 2 ? $f : null;
+        }
+        if (array_key_exists('programme', $data)) {
+            $jours = array_values(array_filter(array_map(fn ($j) => [
+                'titre' => trim((string) ($j['titre'] ?? '')), 'texte' => trim((string) ($j['texte'] ?? '')),
+            ], (array) ($data['programme'] ?? [])), fn ($j) => $j['titre'] !== '' || $j['texte'] !== ''));
+            $data['programme'] = $jours ?: null;
+        }
+
+        return $data;
+    }
 
     private function validated(Request $request, bool $creating): array
     {
         $req = $creating ? 'required' : 'sometimes';
 
-        return $request->validate([
+        $data = $request->validate([
             'titre'           => [$req, 'string', 'max:200'],
             'client_id'       => ['sometimes', 'nullable', existsInTenant('clients')],
             'destination'     => ['sometimes', 'nullable', 'string', 'max:150'],
@@ -241,6 +411,19 @@ class CotationController extends Controller
             'date_fin'        => ['sometimes', 'nullable', 'date', 'after_or_equal:date_debut'],
             'pax_payants'     => [$req, 'integer', 'min:1', 'max:1000'],
             'gratuites'       => ['sometimes', 'integer', 'min:0', 'max:200'],
+            'enfants'         => ['sometimes', 'integer', 'min:0', 'max:1000'],
+            'individuelles'   => ['sometimes', 'integer', 'min:0', 'max:1000', function ($attr, $v, $fail) use ($request) {
+                if ($request->filled('pax_payants') && (int) $v > (int) $request->input('pax_payants')) {
+                    $fail("Pas plus de chambres individuelles que d'adultes.");
+                }
+            }],
+            'formules'               => ['sometimes', 'nullable', 'array', 'max:4'],
+            'formules.*.cle'         => ['required', 'string', 'max:8', 'distinct'],
+            'formules.*.nom'         => ['nullable', 'string', 'max:80'],
+            'formules.*.prix_impose' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'programme'         => ['sometimes', 'nullable', 'array', 'max:60'],
+            'programme.*.titre' => ['nullable', 'string', 'max:150'],
+            'programme.*.texte' => ['nullable', 'string', 'max:3000'],
             'gain_mode'       => ['sometimes', Rule::in(CotationReglages::MODES)],
             'gain_montant'    => ['sometimes', 'numeric', 'min:0', 'max:999999999'],
             'prix_impose'     => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],
@@ -260,10 +443,15 @@ class CotationController extends Controller
             'lignes.*.categorie'      => ['nullable', 'string', 'max:60'],
             'lignes.*.prestation'     => ['required', 'string', 'max:255'],
             'lignes.*.fournisseur'    => ['nullable', 'string', 'max:150'],
-            'lignes.*.unite'          => ['nullable', 'string', 'max:30'],
-            'lignes.*.quantite'       => ['nullable', 'numeric', 'min:0'],
-            'lignes.*.cout_unitaire'  => ['required', 'numeric', 'min:0'],
+            'lignes.*.unite'          => ['nullable', Rule::in(CotationLigne::UNITES)],
+            'lignes.*.quantite'       => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'lignes.*.cout_unitaire'  => ['required', 'numeric', 'min:0', 'max:999999999'],
+            'lignes.*.devise'         => ['nullable', Rule::in(CotationLigne::DEVISES)],
             'lignes.*.type'           => ['required', Rule::in(CotationLigne::TYPES)],
+            'lignes.*.capacite'       => ['nullable', 'integer', 'min:1', 'max:500'],
+            'lignes.*.cout_enfant'    => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'lignes.*.cout_individuelle' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'lignes.*.formule'        => ['nullable', 'string', 'max:8'],
             'lignes.*.statut'         => ['nullable', Rule::in(CotationLigne::STATUTS)],
             'lignes.*.note'           => ['nullable', 'string', 'max:255'],
         ], [
@@ -273,7 +461,10 @@ class CotationController extends Controller
             'date_fin.after_or_equal'        => 'La date de retour ne peut pas précéder la date de départ.',
             'lignes.*.prestation.required'   => 'Chaque ligne doit avoir une prestation.',
             'lignes.*.cout_unitaire.required' => 'Chaque ligne doit avoir un coût.',
+            'formules.*.cle.distinct'        => 'Deux formules ne peuvent pas avoir la même clé.',
         ]);
+
+        return $this->normaliser($data);
     }
 
     /** Remplace toutes les lignes par celles envoyées (ordre conservé). */
@@ -289,7 +480,12 @@ class CotationController extends Controller
                 'unite'         => $l['unite'] ?? null,
                 'quantite'      => $l['quantite'] ?? 1,
                 'cout_unitaire' => $l['cout_unitaire'],
+                'devise'        => $l['devise'] ?? 'XOF',
                 'type'          => $l['type'],
+                'capacite'      => in_array($l['type'], ['chambre', 'vehicule'], true) ? ($l['capacite'] ?? null) : null,
+                'cout_enfant'   => in_array($l['type'], ['variable', 'chambre'], true) ? ($l['cout_enfant'] ?? null) : null,
+                'cout_individuelle' => in_array($l['type'], ['variable', 'chambre'], true) ? ($l['cout_individuelle'] ?? null) : null,
+                'formule'       => ($l['formule'] ?? null) ?: null,
                 'statut'        => $l['statut'] ?? 'a_confirmer',
                 'note'          => $l['note'] ?? null,
             ]);

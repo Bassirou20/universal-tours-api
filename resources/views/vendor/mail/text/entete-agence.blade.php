@@ -1,0 +1,2 @@
+@props(['agence'])
+{{ $agence['nom'] }}

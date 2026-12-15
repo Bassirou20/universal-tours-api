@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\AbonnementMail;
 use App\Models\Agency;
 use App\Models\Notification;
 use App\Services\NotificationService;
@@ -51,6 +52,7 @@ class ScanSubscriptions extends Command
                     data:  ['next_billing_at' => $agency->next_billing_at->toIso8601String()],
                     agencyId: $agency->id,
                 );
+                AbonnementMail::envoyer($agency, AbonnementMail::ECHEANCE);
             }
             $reminders++;
         }
@@ -72,6 +74,7 @@ class ScanSubscriptions extends Command
                     url:   '/agency/abonnement',
                     agencyId: $agency->id,
                 );
+                AbonnementMail::envoyer($agency, AbonnementMail::RETARD);
             }
             $downgraded++;
         }
@@ -94,8 +97,36 @@ class ScanSubscriptions extends Command
                     url:   '/agency/abonnement',
                     agencyId: $agency->id,
                 );
+                AbonnementMail::envoyer($agency, AbonnementMail::SUSPENDU);
             }
             $suspended++;
+        }
+
+        // ── 4. Essai gratuit : prévenir avant la fin, puis le jour où il se termine ──
+        $essais = Agency::where('status', Agency::STATUS_TRIAL)
+            ->whereNotNull('trial_ends_at')
+            // les essais finis depuis longtemps ne reçoivent rien (pas de rattrapage)
+            ->whereBetween('trial_ends_at', [$now->copy()->subDays(3), $now->copy()->addDays($reminder)])
+            ->get();
+
+        foreach ($essais as $agency) {
+            $fini = $agency->trial_ends_at->isPast();
+            $type = $fini ? 'subscription_trial_ended' : 'subscription_trial_ending';
+            if ($this->alreadyNotified($agency->id, $type, 24 * 30)) continue;
+            $this->line(($fini ? 'Essai terminé' : 'Fin d\'essai proche') . " pour {$agency->slug}");
+            if (! $dry) {
+                NotificationService::notifyAdmins(
+                    type:  $type,
+                    title: $fini ? 'Votre essai gratuit est terminé' : 'Votre essai gratuit se termine bientôt',
+                    body:  $fini
+                        ? 'Choisissez votre formule pour retrouver l\'accès complet. Vos données sont conservées.'
+                        : 'Votre essai se termine le ' . $agency->trial_ends_at->format('d/m/Y') . '. Choisissez votre formule pour continuer sans interruption.',
+                    url:   '/agency/abonnement',
+                    agencyId: $agency->id,
+                );
+                AbonnementMail::envoyer($agency, $fini ? AbonnementMail::ESSAI_TERMINE : AbonnementMail::ESSAI_BIENTOT_FINI);
+            }
+            $reminders++;
         }
 
         $this->info("=== {$reminders} rappel(s), {$downgraded} past_due, {$suspended} suspension(s)" . ($dry ? ' [DRY-RUN]' : '') . '. ===');
