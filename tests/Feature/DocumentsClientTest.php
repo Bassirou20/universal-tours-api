@@ -83,4 +83,16 @@ class DocumentsClientTest extends TestCase
         $f->forceFill(['montant_taxes' => 0])->saveQuietly();
         $this->assertStringNotContainsString('TVA', $this->html('pdf.facture', "/api/factures/{$f->id}/pdf"));
     }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function the_invoice_lists_each_traveller_and_writes_the_amount_in_words(): void
+    {
+        $f = Facture::withoutGlobalScopes()->where('reservation_id', $this->resaId)->firstOrFail();
+        $texte = html_entity_decode(preg_replace('/\s+/', ' ', strip_tags(preg_replace('#<style.*?</style>#s', '', $this->html('pdf.facture', "/api/factures/{$f->id}/pdf")))));
+        // Deux voyageurs au même prix : une ligne chacun, comme sur la proforma de l'agence
+        $this->assertSame(2, substr_count($texte, '160 000 1 160 000'), $texte);
+        foreach (['- Moussa NDIAYE', 'Billet d’avion Dakar – Paris', 'trois cent vingt mille francs CFA', 'Code client : C', 'NET À PAYER'] as $attendu) {
+            $this->assertStringContainsString($attendu, str_replace("'", '’', $texte));
+        }
+    }
 }

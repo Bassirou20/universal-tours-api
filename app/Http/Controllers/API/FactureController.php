@@ -25,7 +25,7 @@ class FactureController extends Controller
 {
     private const DOSSIER = ['reservation.client', 'demandeVisa.client', 'inscription.client', 'inscription.depart.voyage', 'dossier.client', 'groupe:id,numero', 'echeances', 'paiements'];
     private const DETAIL = ['reservation.client', 'reservation.produit', 'reservation.forfait', 'reservation.participants', 'reservation.passenger',
-        'reservation.flightDetails', 'reservation.hotelDetails', 'reservation.carDetails', 'reservation.assuranceDetails', 'demandeVisa.client', 'demandeVisa.demandeurs',
+        'reservation.flightDetails', 'reservation.hotelDetails', 'reservation.carDetails', 'reservation.assuranceDetails', 'reservation.evisaDetails', 'demandeVisa.client', 'demandeVisa.demandeurs',
         'inscription.client', 'inscription.depart.voyage', 'inscription.lignes', 'inscription.voyageurs', 'dossier.client', 'groupe:id,numero', 'echeances', 'paiements'];
 
     /**
