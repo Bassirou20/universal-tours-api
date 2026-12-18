@@ -15,7 +15,8 @@ use Illuminate\Support\Carbon;
  * Pour chaque billet d'avion et chaque assurance, une dépense « Achat » liée est
  * tenue à jour automatiquement (source = reservation) :
  *  - créée à l'enregistrement de la réservation, statut « payée » ;
- *  - montant, libellé et fournisseur suivent la réservation ;
+ *  - montant, libellé et fournisseur suivent la réservation (le fournisseur saisi,
+ *    sinon la compagnie du billet ou le nom de l'assurance) ;
  *  - statut, mode de paiement, date et notes saisis à la main sont conservés ;
  *  - absente tant que la réservation est un devis (en attente) ;
  *  - supprimée si la réservation est annulée, supprimée ou si l'achat est à 0.
@@ -44,9 +45,9 @@ class ReservationDepenseService
 
         $r->loadMissing(['client', 'flightDetails', 'assuranceDetails']);
         $client = $r->client ? trim(($r->client->prenom ?? '') . ' ' . ($r->client->nom ?? '')) : null;
-        $fournisseur = $r->type === Reservation::TYPE_BILLET_AVION
+        $fournisseur = trim((string) $r->fournisseur_nom) ?: ($r->type === Reservation::TYPE_BILLET_AVION
             ? ($r->flightDetails?->compagnie ?: $r->compagnie)
-            : ($r->assuranceDetails?->libelle ?: null);
+            : ($r->assuranceDetails?->libelle ?: null));
         $trajet = $r->flightDetails && ($r->flightDetails->ville_depart || $r->flightDetails->ville_arrivee)
             ? trim(($r->flightDetails->ville_depart ?? '') . ' - ' . ($r->flightDetails->ville_arrivee ?? ''), ' -')
             : null;

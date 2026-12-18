@@ -33,6 +33,7 @@ class DocumentsClientTest extends TestCase
             'passengers' => [['nom' => 'Ndiaye', 'prenom' => 'Moussa', 'passport' => 'P7654321']],
             'montant_sous_total' => 300000, 'montant_taxes' => 20000, 'montant_total' => 320000,
             'notes' => 'NOTE INTERNE A NE PAS MONTRER',
+            'fournisseur_nom' => 'FOURNISSEUR INTERNE',
             'flight_details' => ['ville_depart' => 'Dakar', 'ville_arrivee' => 'Paris'],
         ])->assertCreated()->json('id');
     }
@@ -59,7 +60,7 @@ class DocumentsClientTest extends TestCase
         $texte = html_entity_decode(strip_tags(preg_replace('#<style.*?</style>#s', '', $html)));
         $trouves = [];
         // Prix d'achat (300 000) et frais (20 000) : jamais montrés ; le total (320 000) l'est
-        foreach (['TVA', 'TTC', '\bHT\b', 'Taxes', 'P7654321', 'NOTE INTERNE', '(?<![0-9])300 000', '(?<![0-9])20 000'] as $interdit) {
+        foreach (['TVA', 'TTC', '\bHT\b', 'Taxes', 'P7654321', 'NOTE INTERNE', 'FOURNISSEUR INTERNE', '(?<![0-9])300 000', '(?<![0-9])20 000'] as $interdit) {
             if (preg_match('/' . $interdit . '/iu', $texte, $m, PREG_OFFSET_CAPTURE)) {
                 $trouves[] = $interdit . ' … ' . trim(preg_replace('/\s+/', ' ', substr($texte, max(0, $m[0][1] - 40), 90)));
             }

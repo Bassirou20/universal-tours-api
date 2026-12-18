@@ -59,6 +59,9 @@ class Reservation extends Model
         'montant_total',
         // Taux figé à la création (vide = sans TVA) ; la TVA elle-même est calculée ici
         'tva_taux',
+        // Fournisseur de l'achat (billet, assurance) : interne, jamais montré au client
+        'fournisseur_id',
+        'fournisseur_nom',
 
         // Billet avion (champs racine — conservés pour compatibilité)
         'ville_depart',

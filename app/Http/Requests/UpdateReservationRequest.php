@@ -75,6 +75,8 @@ class UpdateReservationRequest extends FormRequest
             // Autres
             'nombre_personnes' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'notes' => ['sometimes', 'nullable', 'string'],
+            'fournisseur_id' => ['sometimes', 'nullable', 'integer'],
+            'fournisseur_nom' => ['sometimes', 'nullable', 'string', 'max:150'],
 
             // Assurance details (conditionnel)
             'assurance_details' => ['sometimes', 'array'],

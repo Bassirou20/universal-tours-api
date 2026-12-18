@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateReservationRequest;
 use App\Models\Client;
 use App\Models\Facture;
 use App\Models\Forfait;
+use App\Models\Fournisseur;
 use App\Models\Paiement;
 use App\Models\Participant;
 use App\Models\Reservation;
@@ -19,6 +20,7 @@ use App\Support\ReservationFilters;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
@@ -176,6 +178,7 @@ class ReservationController extends Controller
                 'montant_sous_total' => $montantSousTotal,
                 'montant_taxes' => $montantTaxes,
                 'montant_total' => $montantTotal,
+                ...self::fournisseurDe($data, Reservation::TYPE_BILLET_AVION),
                 'notes' => $data['notes'] ?? null,
             ]);
 
@@ -295,6 +298,7 @@ class ReservationController extends Controller
                 'montant_sous_total' => $montantSousTotal,
                 'montant_taxes' => $montantTaxes,
                 'montant_total' => $montantTotal,
+                ...self::fournisseurDe($data, Reservation::TYPE_ASSURANCE),
 
                 'notes' => $data['notes'] ?? null,
             ]);
@@ -581,7 +585,61 @@ class ReservationController extends Controller
      * Mise à jour d'une réservation
      */
 
+    /**
+     * GET /reservations/fournisseurs?vente=billet_avion : les fournisseurs enregistrés de l'agence,
+     * pour la liste « Fournisseur » d'une vente. Seulement ceux du type qui sert cette vente
+     * (billets pour un billet, assurances pour une assurance), plus ceux dont le type n'est pas
+     * encore précisé. Ouvert à tous les membres : la page Fournisseurs reste aux responsables.
+     */
+    public function fournisseurs(Request $request)
+    {
+        $type = Fournisseur::typePourVente($request->query('vente'));
+        $liste = Fournisseur::query()
+            ->when($type, fn ($q) => $q->where(fn ($w) => $w->where('type', $type)->orWhereNull('type')))
+            ->get(['id', 'nom', 'type'])
+            ->map(fn (Fournisseur $f) => ['id' => $f->id, 'nom' => trim((string) $f->nom), 'type' => $f->type])
+            ->filter(fn ($f) => $f['nom'] !== '')
+            // Ordre alphabétique sans tenir compte des accents ni de la casse (« Sénégal » avant « Sunu »)
+            ->sortBy(fn ($f) => mb_strtolower(\Illuminate\Support\Str::ascii($f['nom'])))
+            ->values();
+
+        return response()->json(['data' => $liste]);
+    }
+
+    /**
+     * Fournisseur de l'achat : un fournisseur enregistré (fournisseur_id), ou un nouveau nom,
+     * alors ajouté aux fournisseurs de l'agence (sans doublon : la casse et les espaces
+     * ne comptent pas). Rien de choisi : aucun fournisseur.
+     * Le nom est gardé avec la vente : la dépense d'achat le reprend tel qu'enregistré.
+     * Le type du fournisseur suit la vente : un nouveau fournisseur pris pour un billet est
+     * un fournisseur de billets ; un fournisseur sans type le reçoit à sa première vente.
+     */
+    private static function fournisseurDe(array $data, ?string $typeVente): array
+    {
+        $type = Fournisseur::typePourVente($typeVente);
+
+        if (! empty($data['fournisseur_id'])) {
+            $f = Fournisseur::find($data['fournisseur_id']); // limité à l'agence
+            if (! $f) {
+                throw ValidationException::withMessages(['fournisseur_id' => "Ce fournisseur n'existe pas dans votre agence."]);
+            }
+        } else {
+            $nom = trim((string) preg_replace('/\s+/u', ' ', (string) ($data['fournisseur_nom'] ?? '')));
+            if ($nom === '') {
+                return ['fournisseur_id' => null, 'fournisseur_nom' => null];
+            }
+            $f = Fournisseur::query()->whereRaw('LOWER(TRIM(nom)) = ?', [mb_strtolower($nom)])->first()
+                ?? Fournisseur::create(['nom' => mb_substr($nom, 0, 150), 'type' => $type]);
+        }
+        if ($type && ! $f->type) {
+            $f->update(['type' => $type]);
+        }
+
+        return ['fournisseur_id' => $f->id, 'fournisseur_nom' => mb_substr(trim((string) $f->nom), 0, 150)];
+    }
+
    /** Tout ou rien : un refus (prix sous le déjà payé, par exemple) ne laisse rien d'écrit. */
+
    public function update(UpdateReservationRequest $request, Reservation $reservation)
 {
     return DB::transaction(fn () => $this->appliquerMiseAJour($request, $reservation));
@@ -890,6 +948,10 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
     // Si on a envoyé passengers[], on ignore l’ancienne logique passenger/passenger_id
     unset($data['passenger_id'], $data['passenger_is_client'], $data['passenger']);
 }
+
+    if (array_key_exists('fournisseur_id', $data) || array_key_exists('fournisseur_nom', $data)) {
+        $data = array_merge($data, self::fournisseurDe($data, $reservation->type));
+    }
 
     // Update reservation (champs communs / produit / forfait / montants etc.)
     $reservation->update($data);

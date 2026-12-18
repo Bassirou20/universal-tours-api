@@ -48,6 +48,9 @@ class StoreReservationRequest extends FormRequest
             'montant_taxes' => 'nullable|numeric',
             'montant_total' => 'required|numeric|min:0',
             'notes' => 'nullable|string',
+            // Fournisseur enregistré, ou nouveau nom (ajouté alors aux fournisseurs de l'agence)
+            'fournisseur_id' => 'nullable|integer',
+            'fournisseur_nom' => 'nullable|string|max:150',
 
             /* ================= PARTICIPANTS =================
              * participants = "autres bénéficiaires" (le client est implicite)

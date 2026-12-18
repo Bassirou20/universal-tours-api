@@ -25,6 +25,7 @@ class FournisseurResource extends JsonResource
         return [
             'id'          => $this->id,
             'nom'         => $this->nom,
+            'type'        => $this->type,
             'email'       => $this->email,
             'telephone'   => $this->telephone,
             'site_web'    => $this->site_web,

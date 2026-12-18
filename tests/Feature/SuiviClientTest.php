@@ -69,7 +69,7 @@ class SuiviClientTest extends TestCase
     {
         return $this->postJson('/api/reservations', array_merge([
             'type' => 'billet_avion', 'client_id' => $this->client->id, 'passenger_is_client' => true,
-            'montant_sous_total' => 431111, 'montant_taxes' => 43889, 'montant_total' => 475000, 'notes' => 'NOTE-INTERNE-SECRETE',
+            'montant_sous_total' => 431111, 'montant_taxes' => 43889, 'montant_total' => 475000, 'notes' => 'NOTE-INTERNE-SECRETE', 'fournisseur_nom' => 'FOURNISSEUR-SECRET',
             'flight_details' => ['ville_depart' => 'Dakar', 'ville_arrivee' => 'Paris', 'date_depart' => now()->addDays(20)->toDateString(), 'compagnie' => 'Air Test', 'pnr' => 'P' . Str::upper(Str::random(5))],
         ], $o))->assertCreated()->json();
     }
@@ -122,7 +122,7 @@ class SuiviClientTest extends TestCase
         $this->assertSame('77 111 22 33', $res->json('agence.moyens.0.valeur'));
 
         $brut = $res->getContent();
-        foreach (['431111', '43889', 'NOTE-INTERNE-SECRETE', $this->client->email, 'montant_taxes', 'montant_sous_total'] as $secret) {
+        foreach (['431111', '43889', 'NOTE-INTERNE-SECRETE', 'FOURNISSEUR-SECRET', 'fournisseur_nom', 'fournisseur_id', $this->client->email, 'montant_taxes', 'montant_sous_total'] as $secret) {
             $this->assertStringNotContainsString($secret, $brut, "« {$secret} » ne doit jamais sortir.");
         }
 

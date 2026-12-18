@@ -27,6 +27,11 @@ class FournisseurController extends Controller
             ->selectSub($achats("coalesce(sum(case when statut = 'en_attente' then montant else 0 end), 0)"), 'a_regler')
             ->orderBy('nom');
 
+        // Filtre par type ; « aucun » : ceux dont le type n'est pas encore précisé
+        if ($type = $request->get('type')) {
+            $type === 'aucun' ? $q->whereNull('type') : $q->where('type', $type);
+        }
+
         if ($search = $request->get('search')) {
             $q->where(function ($qq) use ($search) {
                 $qq->where('nom', 'like', "%$search%")
@@ -60,6 +65,7 @@ class FournisseurController extends Controller
             'telephone' => 'nullable|string|max:30',
             'site_web' => 'nullable|string|max:255',
             'description' => 'nullable|string',
+            'type' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Fournisseur::TYPES))],
         ]);
 
         // Création du fournisseur
@@ -100,6 +106,7 @@ class FournisseurController extends Controller
             'telephone' => 'nullable|string|max:30',
             'site_web' => 'nullable|string|max:255',
             'description' => 'nullable|string',
+            'type' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Fournisseur::TYPES))],
         ]);
 
         // Mise à jour du fournisseur

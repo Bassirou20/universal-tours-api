@@ -212,6 +212,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
 
     // Réservations
     Route::get('reservations/export', [ReservationController::class, 'export']);
+    Route::get('reservations/fournisseurs', [ReservationController::class, 'fournisseurs']);
     // Import Excel (responsables) : modèle, vérification sans rien écrire, import
     Route::middleware('role:owner,admin,super_admin')->group(function () {
         Route::get('reservations/import/modele', [\App\Http\Controllers\API\ReservationImportController::class, 'modele']);

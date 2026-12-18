@@ -175,7 +175,7 @@ class UserResourceContractTest extends TestCase
 
         $this->assertArrayNotHasKey('agency_id', $body, 'agency_id (interne) ne doit pas être exposé.');
         $this->assertEqualsCanonicalizing(
-            ['id', 'nom', 'email', 'telephone', 'site_web', 'description', 'createur', 'created_at', 'updated_at'],
+            ['id', 'nom', 'type', 'email', 'telephone', 'site_web', 'description', 'createur', 'created_at', 'updated_at'],
             array_keys($body),
         );
     }
