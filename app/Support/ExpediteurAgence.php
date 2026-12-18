@@ -11,15 +11,18 @@ use App\Models\User;
  */
 class ExpediteurAgence
 {
-    /** @return array{nom: string, logo: ?string, telephone: ?string, email: ?string, adresse: ?string} */
+    /** @return array{nom: string, logo: ?string, logo_hironda: bool, telephone: ?string, email: ?string, adresse: ?string} */
     public static function pour(Agency $agence): array
     {
-        $logo = (string) $agence->logo_url;
+        // Pas encore de logo : celui de Hironda, avec le nom de l'agence écrit dessous
+        $sansLogo = ! $agence->logo_url;
+        $logo = $sansLogo ? rtrim((string) config('app.url'), '/') . '/' . Agency::LOGO_PAR_DEFAUT : (string) $agence->logo_url;
 
         return [
             'nom' => (string) $agence->name,
             // Le logo s'affiche depuis son adresse publique, seulement en https (ou en local)
-            'logo' => $logo !== '' && (str_starts_with($logo, 'https://') || ! app()->isProduction()) ? $logo : null,
+            'logo' => str_starts_with($logo, 'https://') || ! app()->isProduction() ? $logo : null,
+            'logo_hironda' => $sansLogo,
             'telephone' => $agence->phone ?: null,
             'email' => self::reponses($agence),
             'adresse' => $agence->address ?: null,

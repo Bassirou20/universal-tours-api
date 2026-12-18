@@ -34,7 +34,7 @@ class InscriptionService
 
     /**
      * @param array $data depart_id, client_id, lignes[{tarif_id, quantite}], remise, notes,
-     *                    voyageurs[], liste_attente, cle, acompte{montant, mode_paiement, reference}
+     *                    voyageurs[], liste_attente, cle, acompte{montant, mode_paiement, reference} ou acompte{modes[]}
      */
     public static function creer(array $data, int $agencyId, ?int $userId): Inscription
     {
@@ -75,7 +75,7 @@ class InscriptionService
             self::syncVoyageurs($ins, $data['voyageurs'] ?? []);
             self::facturer($ins);
 
-            if (! $attente && ! empty($data['acompte']['montant'])) {
+            if (! $attente && (! empty($data['acompte']['montant']) || ! empty($data['acompte']['modes']))) {
                 self::payer($ins, $data['acompte'], $userId);
             }
 
@@ -341,17 +341,21 @@ class InscriptionService
 
     private static function payer(Inscription $ins, array $data, ?int $userId): Paiement
     {
-        $montant = round((float) $data['montant'], 2);
+        $plusieurs = ! empty($data['modes']);
+        $montant = $plusieurs ? EncaissementService::totalModes($data) : round((float) $data['montant'], 2);
         $reste = round($ins->montant_du - self::paye($ins, true), 2);
         if ($montant > $reste + self::EPS) {
             self::refus('Ce montant dépasse le reste à payer (' . self::money(max(0, $reste)) . ').');
         }
         $facture = self::facturer($ins);
+        if ($plusieurs) {
+            return EncaissementService::enPlusieursModes($facture, $data, fn (array $ligne) => self::payer($ins, $ligne, $userId));
+        }
         EncaissementService::refuserDouble($facture->id, $montant, $data['mode_paiement'], $data['reference'] ?? null);
         $paiement = $facture->paiements()->create([
             'montant' => $montant, 'mode_paiement' => $data['mode_paiement'], 'reference' => $data['reference'] ?? null,
             'notes' => $data['notes'] ?? null, 'date_paiement' => $data['date_paiement'] ?? now()->toDateString(), 'statut' => 'recu',
-        ]);
+        ] + EncaissementService::lienVersement($data));
         if ($data['mode_paiement'] === Paiement::MODE_AVOIR) {
             AvoirService::consumeForFacture($facture, $montant, $userId, $paiement->id);
         }

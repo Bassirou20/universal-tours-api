@@ -16,13 +16,14 @@ use Tests\TestCase;
  *
  *   1. Quota d'utilisateurs (max_users) — UserController::store renvoie
  *      403 { code: user_limit_reached } quand l'agence a atteint son quota
- *      de sièges ACTIFS. Standard = 10, Pro = illimité.
+ *      de sièges ACTIFS. Basic = 1, Pro = 5, Premium = 10,
+ *      Entreprise = illimité.
  *
  *   2. Modules premium (suppliers_expenses) — le middleware plan: bloque
  *      l'accès aux routes fournisseurs/dépenses avec
  *      403 { code: feature_not_in_plan } pour les formules qui n'incluent
  *      pas le module (formule inconnue : repli le plus restrictif), et laisse
- *      passer celles qui l'incluent (Standard, Pro, Entreprise).
+ *      passer celles qui l'incluent (Basic, Pro, Premium, Entreprise).
  *
  * Convention : DB live + DatabaseTransactions (base TestCase). Tenant remis
  * à zéro autour de chaque test.
@@ -96,71 +97,54 @@ class PlanLimitsTest extends TestCase
 
     // ── 1. Quota d'utilisateurs (max_users) ──────────────────────────────────
 
-    #[\PHPUnit\Framework\Attributes\Test]
-    public function standard_agency_blocks_user_creation_beyond_limit(): void
+    /** Occupe $n sièges actifs (propriétaire compris) et se connecte comme propriétaire. */
+    private function agenceAvec(string $plan, int $n): Agency
     {
-        // Standard = 3 sièges actifs. On en occupe 3 (owner + 2 agents) → plein.
-        $agency = $this->makeAgency(Agency::PLAN_STANDARD);
+        $agency = $this->makeAgency($plan);
         $owner  = $this->makeUser($agency->id, User::ROLE_OWNER);
-        for ($i = 0; $i < 2; $i++) {
+        for ($i = 1; $i < $n; $i++) {
             $this->makeUser($agency->id, User::ROLE_AGENT);
         }
-
+        Tenant::reset();
         $this->actingAs($owner, 'sanctum');
 
-        $this->postJson('/api/users', $this->newUserPayload())
-            ->assertStatus(403)
-            ->assertJsonFragment(['code' => 'user_limit_reached']);
+        return $agency;
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
-    public function standard_agency_allows_user_creation_under_limit(): void
+    public function each_plan_allows_its_number_of_users_and_no_more(): void
     {
-        // Standard = 3 sièges. Owner + 1 agent (2 actifs) → il reste une place.
-        $agency = $this->makeAgency(Agency::PLAN_STANDARD);
-        $owner  = $this->makeUser($agency->id, User::ROLE_OWNER);
-        $this->makeUser($agency->id, User::ROLE_AGENT);
-
-        $this->actingAs($owner, 'sanctum');
-
-        $this->postJson('/api/users', $this->newUserPayload())
-            ->assertStatus(201);
+        foreach ([[Agency::PLAN_STANDARD, 1, 'La formule Basic permet 1 utilisateur actif.'], [Agency::PLAN_PRO, 5, 'La formule Pro permet 5 utilisateurs actifs.'],
+            [Agency::PLAN_PREMIUM, 10, 'La formule Premium permet 10 utilisateurs actifs.']] as [$plan, $limite, $message]) {
+            // Une place libre : le dernier utilisateur passe, le suivant est refusé
+            if ($limite > 1) {
+                $this->agenceAvec($plan, $limite - 1);
+                $this->postJson('/api/users', $this->newUserPayload())->assertStatus(201);
+            } else {
+                $this->agenceAvec($plan, $limite);
+            }
+            $r = $this->postJson('/api/users', $this->newUserPayload())->assertStatus(403)->assertJsonFragment(['code' => 'user_limit_reached', 'limit' => $limite]);
+            $this->assertStringStartsWith($message, $r->json('message'));
+        }
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
     public function deactivated_users_do_not_consume_a_seat(): void
     {
-        // 2 agents actifs + 1 désactivé + owner = 3 ACTIFS sur 3.
-        // Le compte désactivé ne compte pas → il reste 0 place : bloqué.
-        $agency = $this->makeAgency(Agency::PLAN_STANDARD);
-        $owner  = $this->makeUser($agency->id, User::ROLE_OWNER);
-        for ($i = 0; $i < 2; $i++) {
-            $this->makeUser($agency->id, User::ROLE_AGENT);
-        }
+        $agency = $this->agenceAvec(Agency::PLAN_PRO, 4);
         $this->makeUser($agency->id, User::ROLE_AGENT, actif: false);
 
-        $this->actingAs($owner, 'sanctum');
-
-        // 3 actifs = limite → bloqué malgré le 4e compte désactivé.
-        $this->postJson('/api/users', $this->newUserPayload())
-            ->assertStatus(403)
-            ->assertJsonFragment(['code' => 'user_limit_reached']);
+        // 4 actifs et 1 désactivé sur 5 : il reste une place, puis plus aucune
+        $this->postJson('/api/users', $this->newUserPayload())->assertStatus(201);
+        $this->postJson('/api/users', $this->newUserPayload())->assertStatus(403)->assertJsonFragment(['code' => 'user_limit_reached']);
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
-    public function pro_agency_has_unlimited_users(): void
+    public function enterprise_agency_has_unlimited_users(): void
     {
-        // Pro = max_users null (illimité). On dépasse les 3 de Standard.
-        $agency = $this->makeAgency(Agency::PLAN_PRO);
-        $owner  = $this->makeUser($agency->id, User::ROLE_OWNER);
-        for ($i = 0; $i < 5; $i++) {
-            $this->makeUser($agency->id, User::ROLE_AGENT);
-        }
+        $this->agenceAvec(Agency::PLAN_ENTERPRISE, 11);
 
-        $this->actingAs($owner, 'sanctum');
-
-        $this->postJson('/api/users', $this->newUserPayload())
-            ->assertStatus(201);
+        $this->postJson('/api/users', $this->newUserPayload())->assertStatus(201);
     }
 
     // ── 2. Modules premium (suppliers_expenses) ──────────────────────────────
@@ -191,7 +175,7 @@ class PlanLimitsTest extends TestCase
 
         $this->actingAs($owner, 'sanctum');
 
-        // Le module est inclus en Standard : la route n'est plus bloquée par le
+        // Le module est inclus en Basic : la route n'est plus bloquée par le
         // gating de formule (200 = liste vide, pas un 403 feature_not_in_plan).
         $this->getJson('/api/fournisseurs')->assertStatus(200);
         $this->getJson('/api/depenses')->assertStatus(200);
@@ -215,7 +199,7 @@ class PlanLimitsTest extends TestCase
 
         // L'agence voit dans /agency/me que ces modules lui manquent (le site masque les écrans).
         $modules = $this->getJson('/api/agency/me')->assertOk()->json('plan_limits.modules');
-        $this->assertSame(3, $this->getJson('/api/agency/me')->json('plan_limits.max_users'));
+        $this->assertSame(1, $this->getJson('/api/agency/me')->json('plan_limits.max_users'));
         $this->assertContains('suppliers_expenses', $modules);
         $this->assertNotContains('dossiers', (array) $modules);
         $this->assertNotContains('suivi_client', (array) $modules);
@@ -224,7 +208,7 @@ class PlanLimitsTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Test]
     public function pro_and_trial_agencies_have_client_files_and_tracking_link(): void
     {
-        foreach ([Agency::PLAN_PRO, Agency::PLAN_ENTERPRISE, Agency::PLAN_TRIAL] as $plan) {
+        foreach ([Agency::PLAN_PRO, Agency::PLAN_PREMIUM, Agency::PLAN_ENTERPRISE, Agency::PLAN_TRIAL] as $plan) {
             $agency = $this->makeAgency($plan);
             if ($plan === Agency::PLAN_TRIAL) {
                 $agency->update(['status' => Agency::STATUS_TRIAL, 'trial_ends_at' => now()->addDays(10)]);

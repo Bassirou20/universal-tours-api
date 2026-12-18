@@ -48,6 +48,8 @@ class DemandeVisa extends Model
         'date_voyage', 'date_retour', 'duree_sejour',
         'statut', 'date_depot', 'date_decision', 'date_restitution',
         'frais_consulaires', 'frais_service', 'montant_total', 'tva_taux', 'montant_tva', 'notes',
+        // Fournisseur du visa (centre, prestataire) : interne, jamais montré au client
+        'fournisseur_id', 'fournisseur_nom',
     ];
 
     protected $casts = [

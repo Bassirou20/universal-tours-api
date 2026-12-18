@@ -4,7 +4,6 @@ namespace App\Http\Controllers\API;
 
 use App\Exports\PaiementsExport;
 use App\Http\Controllers\Controller;
-use App\Models\Agency;
 use App\Models\Facture;
 use App\Models\Paiement;
 use App\Models\User;
@@ -12,9 +11,8 @@ use App\Observers\PaiementObserver;
 use App\Services\EncaissementService;
 use App\Services\FactureDossier;
 use App\Services\InscriptionService;
-use App\Services\SuiviClient;
 use App\Support\PaiementFilters;
-use Barryvdh\DomPDF\Facade\Pdf;
+use App\Support\RecuPdf;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
@@ -35,7 +33,16 @@ class PaiementController extends Controller
         // Paiements répartis : leur montant entier, en une requête
         $lots = $page->getCollection()->pluck('lot')->filter()->unique()->values();
         $sommes = $lots->isEmpty() ? collect() : Paiement::whereIn('lot', $lots)->selectRaw('lot, sum(montant) as total')->groupBy('lot')->pluck('total', 'lot');
-        $page->getCollection()->transform(fn (Paiement $p) => $this->ligne($p, $p->lot ? (float) ($sommes[$p->lot] ?? $p->montant) : null));
+        // Versement réglé en plusieurs modes : une ligne par mode, avec le total que porte le reçu
+        $versements = $page->getCollection()->pluck('versement')->filter()->unique()->values();
+        $entiers = $versements->isEmpty() ? collect() : Paiement::whereIn('versement', $versements)->where('statut', 'recu')
+            ->selectRaw('versement, sum(montant) as total, count(distinct coalesce(lot, id)) as modes')->groupBy('versement')->toBase()->get()->keyBy('versement');
+        $page->getCollection()->transform(function (Paiement $p) use ($sommes, $entiers) {
+            $l = $this->ligne($p, $p->lot ? (float) ($sommes[$p->lot] ?? $p->montant) : null);
+            $v = $p->statut === 'recu' ? ($entiers[$p->versement] ?? null) : null;
+
+            return $l + ($v && $v->modes > 1 ? ['versement_total' => round((float) $v->total, 2), 'versement_modes' => (int) $v->modes] : []);
+        });
 
         $recus = (clone $base)->where('paiements.statut', 'recu');
         // Même règle que le tableau de bord : une mise en avoir réduit l'encaissé, l'avoir compte quand il est utilisé
@@ -63,31 +70,28 @@ class PaiementController extends Controller
     public function recu(Paiement $paiement)
     {
         abort_unless($paiement->statut === 'recu', 422, "Il n'y a pas de reçu pour un paiement qui n'est pas reçu.");
-        [$paiement, $f] = self::pourRecu($paiement);
-        $agency = Agency::find($paiement->agency_id);
-        [$client] = PaiementObserver::contexte($f);
+        [$paiement, $f, $modes] = self::pourRecu($paiement);
         $paye = FactureDossier::paye($f);
 
-        return Pdf::loadView('pdf.recu_paiement', [
-            'paiement' => $paiement, 'facture' => $f, 'agency' => $agency, 'logoPath' => $agency?->logoFilePath(), 'client' => $client,
-            'reference' => $f->reservation?->reference ?? $f->demandeVisa?->reference ?? $f->inscription?->reference ?? $f->dossier?->reference ?? $f->numero,
-            'mode' => SuiviClient::mode((string) $paiement->mode_paiement),
-            'reglement' => ['total' => (float) $f->montant_total, 'paye' => $paye, 'reste' => max(0, (float) $f->montant_total - $paye)],
-        ])->setPaper('a5')->stream("recu-{$paiement->id}.pdf", ['Attachment' => false]);
+        return RecuPdf::paiement($paiement, $f, $modes, ['total' => (float) $f->montant_total, 'paye' => $paye, 'reste' => max(0, (float) $f->montant_total - $paye)])
+            ->stream("recu-{$paiement->id}.pdf", ['Attachment' => false]);
     }
 
     /**
      * Le reçu porte sur ce que le client a payé et sur la facture qu'il a reçue : le paiement
-     * entier s'il a été réparti, la facture du dossier si l'achat y est regroupé.
+     * entier s'il a été réparti ou réglé en plusieurs modes, la facture du dossier si
+     * l'achat y est regroupé.
      *
-     * @return array{0: Paiement, 1: Facture}
+     * @return array{0: Paiement, 1: Facture, 2: array}
      */
     public static function pourRecu(Paiement $p): array
     {
         $f = $p->facture;
         $g = $f?->groupe_id ? Facture::find($f->groupe_id) : null;
 
-        return [FactureDossier::avecMontantDuLot($p), $g && $g->statut !== 'annule' ? $g : $f];
+        [$vue, $modes] = EncaissementService::versement($p);
+
+        return [$vue, $g && $g->statut !== 'annule' ? $g : $f, $modes];
     }
 
     public function store(Request $request, Facture $facture)
@@ -107,7 +111,7 @@ class PaiementController extends Controller
     {
         $this->responsable($request);
         $data = $request->validate(array_merge(self::regles(), [
-            'montant' => ['sometimes', 'numeric', 'min:1'], 'mode_paiement' => ['sometimes', Rule::in(Paiement::MODES)],
+            'montant' => ['sometimes', 'numeric', 'min:1'], 'mode_paiement' => ['sometimes', Rule::in(Paiement::MODES)], 'modes' => ['prohibited'],
             'statut' => ['nullable', 'in:recu,en_attente,annule'], 'motif' => ['nullable', 'string', 'max:500'],
         ]), self::messages());
         $p = EncaissementService::modifier($paiement, $data, $request->user()?->id);
@@ -133,11 +137,13 @@ class PaiementController extends Controller
         return response()->json(['message' => 'Paiement annulé.']);
     }
 
+    /** Un seul mode (`montant` + `mode_paiement`), ou plusieurs pour un même versement (`modes`). */
     public static function regles(): array
     {
         return [
-            'montant'       => ['required', 'numeric', 'min:1'],
-            'mode_paiement' => ['required', Rule::in(Paiement::MODES)],
+            'montant'       => ['required_without:modes', 'numeric', 'min:1'],
+            'mode_paiement' => ['required_without:modes', Rule::in(Paiement::MODES)],
+        ] + self::reglesModes() + [
             'reference'     => ['nullable', 'string', 'max:100'],
             'statut'        => ['nullable', 'in:recu,en_attente'],
             'date_paiement' => ['nullable', 'date', 'before_or_equal:' . now()->addDay()->toDateString()],
@@ -145,10 +151,29 @@ class PaiementController extends Controller
         ];
     }
 
+    /** Les modes d'un même versement ; $avant : « acompte. » quand ils sont dans un acompte. */
+    public static function reglesModes(string $avant = ''): array
+    {
+        return [
+            "{$avant}modes"                 => ['sometimes', 'array', 'min:1', 'max:8', "prohibits:{$avant}montant,{$avant}mode_paiement"],
+            "{$avant}modes.*.montant"       => ['required', 'numeric', 'min:1'],
+            "{$avant}modes.*.mode_paiement" => ['required', Rule::in(Paiement::MODES)],
+            "{$avant}modes.*.reference"     => ['nullable', 'string', 'max:100'],
+            "{$avant}modes.*.statut"        => ['nullable', 'in:recu,en_attente'],
+        ];
+    }
+
     public static function messages(): array
     {
-        return ['montant.required' => 'Indiquez le montant.', 'montant.min' => 'Le montant doit être supérieur à zéro.',
-            'date_paiement.before_or_equal' => 'La date du paiement est dans le futur.', 'mode_paiement.required' => 'Choisissez le mode de paiement.'];
+        return ['montant.required_without' => 'Indiquez le montant.', 'montant.min' => 'Le montant doit être supérieur à zéro.',
+            'date_paiement.before_or_equal' => 'La date du paiement est dans le futur.', 'mode_paiement.required_without' => 'Choisissez le mode de paiement.',
+        ] + self::messagesModes();
+    }
+
+    public static function messagesModes(string $avant = ''): array
+    {
+        return ["{$avant}modes.*.montant.required" => 'Indiquez le montant de chaque mode de paiement.', "{$avant}modes.*.montant.min" => 'Chaque montant doit être supérieur à zéro.',
+            "{$avant}modes.*.mode_paiement.required" => 'Choisissez chaque mode de paiement.'];
     }
 
     private function responsable(Request $request): void

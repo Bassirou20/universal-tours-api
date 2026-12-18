@@ -35,7 +35,7 @@ class ResoudreLienSuivi
                 return response()->json(['code' => 'indisponible', 'message' => "Ce suivi n'est pas disponible pour le moment."], 410);
             }
             // Dossier supprimé (relation null, soft delete), lien coupé, ou formule sans le lien
-            // de suivi (agence repassée en Standard) : le client voit « plus actif » et le contact de l'agence.
+            // de suivi (agence repassée en Basic) : le client voit « plus actif » et le contact de l'agence.
             if (! $agence->hasModule('suivi_client') || ! $lien->dossier() || ! $lien->utilisable()) {
                 return response()->json([
                     'code' => 'expire', 'message' => "Ce lien n'est plus actif. Contactez votre agence pour en recevoir un nouveau.",

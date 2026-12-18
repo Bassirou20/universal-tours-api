@@ -18,6 +18,73 @@ class RapportController extends Controller
         "Prix d'achat", "Frais de l'agence", 'Prix de vente', 'Espèces', 'Chèque', 'Wave / Orange Money', 'Virement ou carte', 'Avoir', 'Reste dû', 'Remarque'];
 
     /**
+     * GET /rapports/chiffre-affaires?annee=2026 : le chiffre d'affaires mois par mois de l'année,
+     * et année par année depuis la première vente. Mêmes définitions que le tableau de bord :
+     *  - chiffre : prix de vente des ventes enregistrées (réservations confirmées, visas, voyages) ;
+     *  - marge   : frais de l'agence, quand ils sont connus (sans_marge : ventes sans ce détail) ;
+     *  - encaisse : paiements reçus dans le mois, quelle que soit la date de la vente.
+     * Responsables seulement (la marge est interne).
+     */
+    public function chiffreAffaires(Request $request)
+    {
+        $request->validate(['annee' => ['nullable', 'integer', 'min:2000', 'max:2100']], ['annee.*' => 'Année non valable.']);
+        $today = Carbon::today();
+
+        // Première année d'activité : première vente ou premier paiement
+        $premieres = array_filter([
+            \App\Models\Reservation::query()->min('created_at'),
+            \App\Models\DemandeVisa::query()->min('created_at'),
+            \App\Models\Inscription::query()->min('created_at'),
+            \App\Models\Paiement::query()->where('statut', 'recu')->min('date_paiement'),
+        ]);
+        $premierAn = $premieres ? min(array_map(fn ($d) => (int) Carbon::parse($d)->year, $premieres)) : $today->year;
+        $premierAn = min($premierAn, $today->year);
+        $annee = (int) ($request->input('annee') ?: $today->year);
+        $depuis = Carbon::create(min($premierAn, $annee), 1, 1);
+        $jusqua = Carbon::create(max($today->year, $annee), 12, 31);
+
+        $ventes = VentesDuMois::totauxParMois($depuis, $jusqua);
+        $encaisse = \App\Models\Paiement::query()->where('statut', 'recu')
+            ->whereBetween('date_paiement', [$depuis->toDateString(), $jusqua->toDateString()])
+            ->selectRaw("DATE_FORMAT(date_paiement, '%Y-%m') as mois, COALESCE(SUM(montant), 0) as m")
+            ->groupBy('mois')->pluck('m', 'mois');
+
+        $vide = ['ventes' => 0, 'chiffre' => 0.0, 'marge' => 0.0, 'sans_marge' => 0, 'encaisse' => 0.0];
+        $chiffresDu = fn (string $m) => array_merge($vide, $ventes[$m] ?? [], ['encaisse' => (float) ($encaisse[$m] ?? 0)]);
+        $additionner = function (array $lignes) use ($vide) {
+            $t = $vide;
+            foreach ($lignes as $l) {
+                foreach (array_keys($vide) as $k) {
+                    $t[$k] += $l[$k];
+                }
+            }
+
+            return $t;
+        };
+        $arrondir = fn (array $c) => ['ventes' => (int) $c['ventes'], 'chiffre' => round($c['chiffre'], 2), 'marge' => round($c['marge'], 2),
+            'sans_marge' => (int) $c['sans_marge'], 'encaisse' => round($c['encaisse'], 2)];
+
+        $mois = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $m = sprintf('%04d-%02d', $annee, $i);
+            $mois[] = ['mois' => $m, 'a_venir' => Carbon::create($annee, $i, 1)->gt($today)] + $chiffresDu($m);
+        }
+
+        $parAnnee = [];
+        for ($a = $premierAn; $a <= $today->year; $a++) {
+            $parAnnee[] = ['annee' => $a] + $arrondir($additionner(array_map(fn ($i) => $chiffresDu(sprintf('%04d-%02d', $a, $i)), range(1, 12))));
+        }
+
+        return response()->json([
+            'annee'      => $annee,
+            'annees'     => range($today->year, $premierAn),
+            'mois'       => array_map(fn ($l) => ['mois' => $l['mois'], 'a_venir' => $l['a_venir']] + $arrondir($l), $mois),
+            'total'      => $arrondir($additionner($mois)),
+            'par_annee'  => $parAnnee,
+        ]);
+    }
+
+    /**
      * GET /rapports/etat-ventes?mois=2026-03 : l'état des ventes du mois, au format de
      * l'état tenu jusqu'ici dans Excel. Les colonnes de paiement viennent des encaissements
      * enregistrés ; le prix d'achat et les frais restent internes à l'agence.

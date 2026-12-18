@@ -191,14 +191,16 @@ de cette version remplie de données : `php artisan migrate --force` passe d'un 
 - La TVA porte seulement sur les frais de l'agence. Le taux est figé sur chaque vente : changer
   le taux ou couper la TVA ne touche pas les ventes déjà enregistrées.
 
-## Trois formules et paiement des abonnements
+## Quatre formules et paiement des abonnements
 
-- Formules : **Standard 17 800**, **Pro 31 200** XOF par mois, **Entreprise** sur devis. Starter
-  n'existe plus. Si le `.env` du serveur contient `BILLING_PRICE_STANDARD`, `BILLING_PRICE_PRO`
-  ou `BILLING_PRICE_STARTER`, les corriger ou les retirer (sinon les anciens prix restent).
+- Formules depuis le 2026-12-18 : **Basic 15 800** (1 utilisateur actif), **Pro 28 950** (5),
+  **Premium 45 900** XOF par mois (10), **Entreprise** sur devis (illimité). Basic s'appelait
+  « Standard » et garde la clé `standard` en base. Starter n'existe plus. Si le `.env` du serveur
+  contient des lignes `BILLING_PRICE_*`, les corriger ou les retirer (sinon elles l'emportent).
+- Une agence qui a déjà plus d'utilisateurs que sa formule les garde, mais ne peut plus en ajouter.
 - `php artisan migrate --force` (migration `2026_12_09_000001_retirer_formule_starter`) passe les
-  agences encore en Starter en Standard, avec la même échéance, et le note dans leur journal.
-  Elles paieront le prix Standard au prochain renouvellement. L'historique des paiements n'est
+  agences encore en Starter en Basic, avec la même échéance, et le note dans leur journal.
+  Elles paieront le prix Basic au prochain renouvellement. L'historique des paiements n'est
   pas modifié.
 - `BILLING_PROVIDER=paydunya` est obligatoire en production : avec `fake`, le paiement en ligne
   est refusé (aucune formule ne peut changer sans paiement). `php artisan production:verifier`
@@ -208,13 +210,12 @@ de cette version remplie de données : `php artisan migrate --force` passe d'un 
 - Le super-admin est prévenu dans sa cloche à chaque étape (paiement lancé, reçu, non abouti,
   changement de formule, demande Entreprise) ; chaque étape est aussi notée dans le journal de
   l'agence (action « abonnement »).
-- Depuis le 2026-12-10 : **Standard = 3 utilisateurs actifs** (au lieu de 10) ; **dossiers client
-  et lien de suivi = Pro et Entreprise** (et l'essai). Réglé dans `config/billing.php` : faire
+- **Dossiers client et lien de suivi = Pro, Premium et Entreprise** (et l'essai). Réglé dans `config/billing.php` : faire
   `php artisan config:cache` et `php artisan route:cache` après la mise en ligne.
-  Avant de déployer, regarder en production les agences Standard :
-  - plus de 3 utilisateurs actifs : leurs comptes continuent de marcher, mais elles ne peuvent plus
-    en ajouter (ni en réactiver) tant qu'elles n'en désactivent pas ou ne passent pas en Pro ;
-  - des dossiers ou des liens de suivi : rien n'est effacé, mais le menu Dossiers disparaît et les
+  Avant de déployer, regarder en production les agences payantes :
+  - plus d'utilisateurs actifs que leur formule : leurs comptes continuent de marcher, mais elles ne peuvent plus
+    en ajouter (ni en réactiver) tant qu'elles n'en désactivent pas ou ne changent pas de formule ;
+  - en Basic, des dossiers ou des liens de suivi : rien n'est effacé, mais le menu Dossiers disparaît et les
     liens déjà envoyés répondent « plus actif » au client. Tout revient si l'agence passe en Pro.
     Une facture unique de dossier déjà faite reste une facture normale, payable dans Factures.
 

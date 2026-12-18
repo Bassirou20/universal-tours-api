@@ -335,6 +335,11 @@ class FacturePaiementTest extends TestCase
         $f = Facture::withoutGlobalScopes()->with(['reservation.client', 'reservation.participants', 'paiements'])->find($r['f']);
         $rendu = fn ($f, $paye) => html_entity_decode(preg_replace('/\s+/', ' ', strip_tags(preg_replace('#<style.*?</style>#s', '', view('pdf.facture', ['facture' => $f, 'logoPath' => null, 'agency' => $this->agence,
             'pay' => ['paid' => $paye, 'remaining' => $f->montant_total - $paye, 'percent' => 100]])->render()))));
+        // L'état de la facture ne s'écrit que si l'agence le demande ; les montants, toujours
+        $t = $rendu($f, 100000);
+        $this->assertStringNotContainsString('PAYÉE', $t);
+        $this->assertStringContainsString('Soldée', $t);
+        $this->agence->update(['facture_afficher_statut' => true]);
         $t = $rendu($f, 100000);
         foreach (['80 000', '20 000', 'A99SECRET', 'NOTE INTERNE', 'TVA 2', 'PAYE_TOTALEMENT', 'Sous-total'] as $interdit) {
             $this->assertStringNotContainsString($interdit, $t);

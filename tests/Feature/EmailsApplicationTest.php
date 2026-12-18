@@ -39,7 +39,7 @@ class EmailsApplicationTest extends TestCase
 
         $this->agence = Agency::create([
             'name' => 'Teranga Voyages ' . Str::random(4), 'slug' => 'teranga-' . Str::lower(Str::random(8)), 'ref_prefix' => $prefix,
-            'plan' => Agency::PLAN_STANDARD, 'status' => Agency::STATUS_ACTIVE, 'next_billing_at' => now()->addMonth(),
+            'plan' => Agency::PLAN_PRO, 'status' => Agency::STATUS_ACTIVE, 'next_billing_at' => now()->addMonth(),
             'phone' => '+221 33 111 22 33', 'email_contact' => 'contact@teranga.test',
         ]);
         $this->owner = User::create([
@@ -228,7 +228,7 @@ class EmailsApplicationTest extends TestCase
             $html = $m->render();
             $this->assertTrue($m->hasTo($this->owner->email));
             $this->assertSame(AbonnementMail::RECU, $m->cas);
-            $this->assertStringContainsString('31 200', $html);
+            $this->assertStringContainsString('28 950', $html);
             $this->assertStringContainsString($p->reference, $html);
             $this->assertStringContainsString('aucun argent', $html);
 

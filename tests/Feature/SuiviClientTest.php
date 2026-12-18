@@ -78,7 +78,7 @@ class SuiviClientTest extends TestCase
     {
         return $this->postJson('/api/demandes-visa', [
             'client_id' => $this->client->id, 'pays_destination' => 'France', 'type_visa' => 'tourisme', 'date_voyage' => now()->addMonths(2)->toDateString(),
-            'frais_consulaires' => 60000, 'frais_service' => 30000, 'notes' => 'NOTE-INTERNE-SECRETE',
+            'frais_consulaires' => 60000, 'frais_service' => 30000, 'notes' => 'NOTE-INTERNE-SECRETE', 'fournisseur_nom' => 'CENTRE-VISA-SECRET',
             'demandeurs' => [
                 ['nom' => 'Diop', 'prenom' => 'Moussa', 'passeport_numero' => 'PASSEPORT-9911'],
                 ['nom' => 'Diop', 'prenom' => 'Awa'],
@@ -188,7 +188,7 @@ class SuiviClientTest extends TestCase
         $r = $this->billet();
         $token = $this->lien('reservation', $r['id']);
 
-        // L'agence repasse en Standard : le client voit « plus actif » avec le contact de l'agence,
+        // L'agence repasse en Basic : le client voit « plus actif » avec le contact de l'agence,
         // sans rien du dossier, et ne peut plus rien envoyer.
         $this->agence->update(['plan' => Agency::PLAN_STANDARD]);
         $this->enClient();
@@ -262,6 +262,7 @@ class SuiviClientTest extends TestCase
         $this->enClient();
         $vu = $this->getJson("/api/suivi/{$token}")->assertOk()->assertJsonPath('pieces.total', 8)->assertJsonPath('pieces.recues', 0)->assertJsonPath('pieces.ouvert', true);
         $this->assertStringNotContainsString('PASSEPORT-9911', $vu->getContent());
+        $this->assertStringNotContainsString('CENTRE-VISA-SECRET', $vu->getContent());
         $this->assertStringNotContainsString('NOTE-INTERNE-SECRETE', $vu->getContent());
 
         $envoi = fn (array $p) => $this->post("/api/suivi/{$token}/pieces", $p + ['file' => UploadedFile::fake()->image('p.jpg')], ['Accept' => 'application/json']);

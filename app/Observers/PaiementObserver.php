@@ -37,15 +37,19 @@ class PaiementObserver
             return;
         }
         if ($groupe) {
-            self::notifierPaiement($groupe, (float) $paiement->montant, (string) $paiement->mode_paiement, $paiement->id, (string) $avantGroupe, (string) $groupe->fresh()->statut, $facture);
+            self::notifierPaiement($groupe, (float) $paiement->montant, [(string) $paiement->mode_paiement], $paiement->id, (string) $avantGroupe, (string) $groupe->fresh()->statut, $facture);
 
             return;
         }
-        self::notifierPaiement($facture, (float) $paiement->montant, (string) $paiement->mode_paiement, $paiement->id, $avant, $apres);
+        self::notifierPaiement($facture, (float) $paiement->montant, [(string) $paiement->mode_paiement], $paiement->id, $avant, $apres);
     }
 
-    /** « Paiement reçu », puis « Facture soldée » au passage à payée. */
-    public static function notifierPaiement(Facture $facture, float $montant, string $mode, int $paiementId, string $avant, string $apres, ?Facture $achat = null): void
+    /**
+     * « Paiement reçu », puis « Facture soldée » au passage à payée.
+     *
+     * @param array<int, string> $modes un seul, ou tous ceux du versement
+     */
+    public static function notifierPaiement(Facture $facture, float $montant, array $modes, int $paiementId, string $avant, string $apres, ?Facture $achat = null): void
     {
         [$client, $url, $objet] = self::contexte($achat ?? $facture);
         $ref = $facture->numero ?? ('#' . $facture->id);
@@ -54,7 +58,7 @@ class PaiementObserver
         NotificationService::notifyAll(
             type:  'payment_received',
             title: "Paiement reçu, {$texte}",
-            body:  implode(', ', array_filter([$client, $objet, "Facture {$ref}", self::modeLabel($mode)])),
+            body:  implode(', ', array_filter([$client, $objet, "Facture {$ref}", implode(' + ', array_filter(array_map(self::modeLabel(...), $modes)))])),
             url:   $url,
             data:  ['facture_id' => $facture->id, 'paiement_id' => $paiementId],
         );

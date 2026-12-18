@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Traits\BelongsToAgency;
 use App\Traits\GardeLeCreateur;
 use App\Traits\LogsActivity;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class ClientAvoir extends Model
@@ -26,13 +27,43 @@ class ClientAvoir extends Model
         'reference',
         'notes',
         'date_avoir',
+        'annule_le',
+        'annule_par',
+        'motif_annulation',
     ];
 
     protected $casts = [
         'montant'     => 'decimal:2',
         'solde_apres' => 'decimal:2',
         'date_avoir'  => 'date',
+        'annule_le'   => 'datetime',
     ];
+
+    /**
+     * Un mouvement annulé ne compte nulle part : toutes les requêtes l'ignorent, sauf
+     * celles qui le demandent (la liste des mouvements, avec `avecAnnules`).
+     */
+    protected static function booted(): void
+    {
+        static::addGlobalScope('actifs', fn (Builder $q) => $q->whereNull($q->qualifyColumn('annule_le')));
+    }
+
+    public function scopeAvecAnnules(Builder $q): Builder
+    {
+        return $q->withoutGlobalScope('actifs');
+    }
+
+    /** Le détail d'un mouvement annulé reste consultable. */
+    public function resolveRouteBinding($value, $field = null)
+    {
+        return $this->resolveRouteBindingQuery($this->newQuery()->avecAnnules(), $value, $field)->first();
+    }
+
+    /** Un avoir né de l'annulation d'une vente, ou d'un trop-perçu, ne s'annule pas seul. */
+    public function annulable(): bool
+    {
+        return $this->annule_le === null && ! ($this->type === 'depot' && $this->paiement_id !== null);
+    }
 
     public function client()
     {

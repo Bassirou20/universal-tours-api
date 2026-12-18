@@ -160,7 +160,7 @@ class AvoirCaisseContractTest extends TestCase
         return (float) ClientAvoir::withoutGlobalScopes()
             ->where('client_id', $this->client->id)
             ->where('type', 'utilisation')
-            ->sum('montant');
+            ->whereNull('annule_le')->sum('montant');
     }
 
     // ── Encaissement par avoir (path: /reservations/{r}/encaisser) ───────────
@@ -262,7 +262,7 @@ class AvoirCaisseContractTest extends TestCase
         $this->assertEqualsWithDelta(0.0, $this->utilisationsSum(), 0.01);
         $this->assertSame(
             0,
-            ClientAvoir::withoutGlobalScopes()->where('paiement_id', $paiementId)->count(),
+            ClientAvoir::withoutGlobalScopes()->whereNull('annule_le')->where('paiement_id', $paiementId)->count(),
             "Le miroir d'avoir doit avoir disparu avec le paiement."
         );
     }
@@ -383,7 +383,8 @@ class AvoirCaisseContractTest extends TestCase
         // L'owner (responsable d'agence) PEUT supprimer : autorisé (204).
         $this->auth($this->owner);
         $this->deleteJson("/api/avoirs/{$a}")->assertStatus(204);
-        $this->assertNull(ClientAvoir::withoutGlobalScopes()->find($a));
+        $this->assertNotNull(ClientAvoir::withoutGlobalScopes()->find($a)->annule_le, 'Annulée, pas effacée.');
+        $this->assertNull(ClientAvoir::find($a));
     }
 
     #[\PHPUnit\Framework\Attributes\Test]

@@ -6,6 +6,7 @@ use App\Models\ClientAvoir;
 use App\Models\Facture;
 use App\Models\Paiement;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Pont entre la CAISSE (paiements/factures) et le PORTEFEUILLE d'avoirs.
@@ -19,6 +20,8 @@ use Illuminate\Http\Exceptions\HttpResponseException;
  * paiement porte son `paiement_id`. Quand ce paiement est ensuite supprimé ou
  * modifié, on annule/ajuste précisément le miroir (reverse / sync) — sans quoi
  * le solde du client resterait amputé à tort.
+ *
+ * Un mouvement ne s'efface pas : il s'annule avec son motif et reste visible (`annuler`).
  */
 class AvoirService
 {
@@ -85,7 +88,9 @@ class AvoirService
 
         $clientId = $existant?->client_id;
 
-        if ($existant) {
+        if ($existant && $paiement->statut === 'annule') {
+            self::marquerAnnule($existant, $paiement->motif_annulation, $userId);
+        } elseif ($existant) {
             $existant->delete();
         }
 
@@ -107,6 +112,52 @@ class AvoirService
         if ($clientId) {
             self::recomputeChain((int) $clientId);
         }
+    }
+
+    /**
+     * Annule un mouvement d'avoir, quelle que soit son origine :
+     *  - avoir utilisé sur une facture : c'est le paiement qui est annulé, la facture redevient
+     *    due et l'avoir revient au client ;
+     *  - dépôt ou remboursement saisi à la main : le solde est recalculé, refusé si l'argent
+     *    du dépôt a déjà servi ;
+     *  - avoir né de l'annulation d'une vente : il ne s'annule pas, il se rend au client.
+     */
+    public static function annuler(ClientAvoir $avoir, ?string $motif, ?int $userId): ClientAvoir
+    {
+        return DB::transaction(function () use ($avoir, $motif, $userId) {
+            $a = ClientAvoir::whereKey($avoir->id)->lockForUpdate()->first();
+            if (! $a) {
+                self::fail('Ce mouvement est déjà annulé.');
+            }
+            if (! $a->annulable()) {
+                self::fail("Cet avoir vient de l'annulation ou de la baisse d'une vente : il ne s'annule pas seul. "
+                    . "Pour donner l'argent au client, utilisez « Rendre au client ».");
+            }
+            $paiement = $a->paiement_id ? Paiement::find($a->paiement_id) : null;
+            if ($paiement) {
+                EncaissementService::annuler($paiement, $motif, $userId);
+
+                return ClientAvoir::avecAnnules()->findOrFail($a->id);
+            }
+
+            $solde = 0.0;
+            foreach (ClientAvoir::where('client_id', $a->client_id)->whereKeyNot($a->id)->orderBy('id')->lockForUpdate()->get() as $ligne) {
+                $solde += $ligne->type === 'depot' ? (float) $ligne->montant : -(float) $ligne->montant;
+                if ($solde < -self::EPSILON) {
+                    self::fail("Ce dépôt a déjà servi : sans lui, le solde du client deviendrait négatif. "
+                        . "Annulez d'abord ce qui a été utilisé ou rendu après lui.");
+                }
+            }
+            self::marquerAnnule($a, $motif, $userId);
+            self::recomputeChain((int) $a->client_id);
+
+            return $a;
+        });
+    }
+
+    private static function marquerAnnule(ClientAvoir $a, ?string $motif, ?int $userId): void
+    {
+        $a->update(['annule_le' => now(), 'annule_par' => $userId, 'motif_annulation' => $motif]);
     }
 
     /**

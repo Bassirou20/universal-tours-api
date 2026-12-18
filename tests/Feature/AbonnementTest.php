@@ -16,7 +16,7 @@ use Tests\TestCase;
 /**
  * Formules et paiement de l'abonnement côté agence.
  *
- *  - trois formules : Standard, Pro, Entreprise (Starter refusée) ;
+ *  - quatre formules : Basic, Pro, Premium, Entreprise (Starter refusée) ;
  *  - lancer un paiement ne change PAS la formule, mais prévient le super-admin ;
  *  - en local (fournisseur factice), la formule ne change qu'après avoir
  *    choisi « paiement réussi » sur l'écran de test ; « annuler » ne change rien ;
@@ -93,6 +93,7 @@ class AbonnementTest extends TestCase
         $this->getJson('/api/billing/summary')->assertOk()
             ->assertJsonPath('prices.standard', config('billing.plans.standard'))
             ->assertJsonPath('prices.pro', config('billing.plans.pro'))
+            ->assertJsonPath('prices.premium', config('billing.plans.premium'))
             ->assertJsonPath('prices.enterprise', null)
             ->assertJsonMissingPath('prices.starter');
 
@@ -128,7 +129,7 @@ class AbonnementTest extends TestCase
         $ref = $this->postJson('/api/billing/checkout', ['plan' => 'standard'])->json('reference');
 
         $this->getJson("/api/billing/test/{$ref}")->assertOk()
-            ->assertJsonPath('formule', 'Standard')
+            ->assertJsonPath('formule', 'Basic')
             ->assertJsonPath('amount', config('billing.plans.standard'))
             ->assertJsonPath('status', 'pending');
 

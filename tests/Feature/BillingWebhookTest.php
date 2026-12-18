@@ -283,7 +283,7 @@ class BillingWebhookTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Test]
     public function plan_change_after_payment_alerts_the_platform(): void
     {
-        // Agence déjà abonnée en Standard qui paie la formule Pro.
+        // Agence déjà abonnée en Basic qui paie la formule Pro.
         $agency = $this->makeAgency();
         $agency->update(['plan' => 'standard', 'status' => Agency::STATUS_ACTIVE, 'subscribed_at' => now()->subMonth(), 'next_billing_at' => now()->addDays(3)]);
         $payment = SubscriptionService::createPendingPayment(agency: $agency, plan: 'pro', provider: 'paydunya');
@@ -300,7 +300,7 @@ class BillingWebhookTest extends TestCase
             'Le super-admin doit être prévenu du changement de formule');
         $this->assertTrue(\App\Models\ActivityLog::withoutGlobalScopes()
             ->where('agency_id', $agency->id)->where('action', 'abonnement')
-            ->where('description', 'like', 'Formule changée après paiement : Standard → Pro%')->exists(),
+            ->where('description', 'like', 'Formule changée après paiement : Basic → Pro%')->exists(),
             'Le changement doit être noté dans le journal de l\'agence');
     }
 

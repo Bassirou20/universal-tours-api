@@ -33,7 +33,7 @@ use Illuminate\Support\Str;
 class SuperAdminController extends Controller
 {
     private const STATUTS = ['trial', 'active', 'past_due', 'suspended', 'canceled'];
-    private const PLANS   = ['trial', 'standard', 'pro', 'enterprise'];
+    private const PLANS   = ['trial', 'standard', 'pro', 'premium', 'enterprise'];
     private const ALERTES = ['essai', 'echeance', 'inactive'];
 
     /** Jours sans connexion au-delà desquels une agence est « inactive ». */
@@ -299,7 +299,7 @@ class SuperAdminController extends Controller
         $data = $request->validate([
             'name'        => 'required|string|max:255',
             'ref_prefix'  => 'required|string|size:3|alpha|unique:agencies,ref_prefix',
-            'plan'        => 'nullable|in:trial,standard,pro,enterprise',
+            'plan'        => 'nullable|in:trial,standard,pro,premium,enterprise',
             'status'      => 'nullable|in:trial,active,past_due,suspended,canceled',
 
             // Owner
@@ -367,7 +367,7 @@ class SuperAdminController extends Controller
             'email_contact'   => 'sometimes|nullable|email|max:255',
             'phone'           => 'sometimes|nullable|string|max:50',
             'address'         => 'sometimes|nullable|string|max:1000',
-            'plan'            => 'sometimes|in:trial,standard,pro,enterprise',
+            'plan'            => 'sometimes|in:trial,standard,pro,premium,enterprise',
             'status'          => 'sometimes|in:trial,active,past_due,suspended,canceled',
             'trial_ends_at'   => 'sometimes|nullable|date',
             'subscribed_at'   => 'sometimes|nullable|date',
@@ -403,7 +403,7 @@ class SuperAdminController extends Controller
     public function extendSubscription(Request $request, Agency $agency)
     {
         $data = $request->validate([
-            'plan'         => 'sometimes|in:standard,pro,enterprise',
+            'plan'         => 'sometimes|in:standard,pro,premium,enterprise',
             'months'       => 'sometimes|integer|min:1|max:36',
             'amount'       => 'sometimes|nullable|integer|min:0',
             'note'         => 'sometimes|nullable|string|max:500',

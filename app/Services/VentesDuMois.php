@@ -44,6 +44,54 @@ class VentesDuMois
     }
 
     /**
+     * Totaux par mois (AAAA-MM) des ventes d'une période, calculés par la base : mêmes ventes et
+     * mêmes règles que lignes() (nombre, prix de vente, frais de l'agence quand ils sont connus,
+     * ventes dont la marge n'est pas connue). Sert au chiffre d'affaires mensuel et annuel.
+     *
+     * @return array<string, array{ventes: int, chiffre: float, marge: float, sans_marge: int}>
+     */
+    public static function totauxParMois(Carbon $debut, Carbon $fin): array
+    {
+        $entre = [$debut->copy()->startOfDay(), $fin->copy()->endOfDay()];
+        $mois = "DATE_FORMAT(created_at, '%Y-%m')";
+        // Comme deResa() : sans frais ni prix d'achat distinct du prix de vente, la marge n'est pas connue
+        $inconnue = '(COALESCE(montant_taxes, 0) <= 0 AND (COALESCE(montant_sous_total, 0) <= 0'
+            . ' OR ABS(COALESCE(montant_sous_total, 0) - COALESCE(montant_total, 0)) < 1))';
+
+        $requetes = [
+            Reservation::query()->where('statut', Reservation::STATUT_CONFIRME)->whereBetween('created_at', $entre)
+                ->selectRaw("$mois as mois, COUNT(*) as n, COALESCE(SUM(montant_total), 0) as chiffre,"
+                    . " COALESCE(SUM(CASE WHEN $inconnue THEN 0 ELSE COALESCE(montant_taxes, 0) END), 0) as marge,"
+                    . " COALESCE(SUM(CASE WHEN $inconnue THEN 1 ELSE 0 END), 0) as sans_marge"),
+            // Visa : frais de service par demandeur (au moins un), comme deVisa()
+            DemandeVisa::query()->where('demandes_visa.statut', '!=', DemandeVisa::STATUT_ANNULE)->whereBetween('demandes_visa.created_at', $entre)
+                ->leftJoinSub(\Illuminate\Support\Facades\DB::table('demandes_visa_demandeurs')->selectRaw('demande_visa_id, COUNT(*) as nb')->groupBy('demande_visa_id'),
+                    'dvd', 'dvd.demande_visa_id', '=', 'demandes_visa.id')
+                ->selectRaw("DATE_FORMAT(demandes_visa.created_at, '%Y-%m') as mois, COUNT(*) as n, COALESCE(SUM(demandes_visa.montant_total), 0) as chiffre,"
+                    . ' COALESCE(SUM(COALESCE(demandes_visa.frais_service, 0) * GREATEST(1, COALESCE(dvd.nb, 0))), 0) as marge, 0 as sans_marge'),
+            // Voyage : la marge d'une inscription n'est pas connue
+            Inscription::query()->where('statut', Inscription::INSCRIT)->whereBetween('created_at', $entre)
+                ->selectRaw("$mois as mois, COUNT(*) as n, COALESCE(SUM(montant_du), 0) as chiffre, 0 as marge, COUNT(*) as sans_marge"),
+        ];
+
+        $totaux = [];
+        foreach ($requetes as $q) {
+            foreach ($q->groupBy('mois')->toBase()->get() as $r) {
+                $t = $totaux[$r->mois] ?? ['ventes' => 0, 'chiffre' => 0.0, 'marge' => 0.0, 'sans_marge' => 0];
+                $totaux[$r->mois] = [
+                    'ventes' => $t['ventes'] + (int) $r->n,
+                    'chiffre' => $t['chiffre'] + (float) $r->chiffre,
+                    'marge' => $t['marge'] + (float) $r->marge,
+                    'sans_marge' => $t['sans_marge'] + (int) $r->sans_marge,
+                ];
+            }
+        }
+        ksort($totaux);
+
+        return $totaux;
+    }
+
+    /**
      * Les dernières ventes enregistrées, toutes sortes confondues (tableau de bord), les plus récentes
      * d'abord. Mêmes lignes que l'état des ventes, avec de quoi ouvrir la fiche.
      */

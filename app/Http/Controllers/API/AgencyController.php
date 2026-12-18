@@ -84,6 +84,7 @@ class AgencyController extends Controller
             'paiement_virement' => 'sometimes|nullable|string|max:255',
             'paiement_especes'  => 'sometimes|nullable|string|max:255',
             'paiement_whatsapp' => 'sometimes|nullable|string|max:150',
+            'facture_afficher_statut' => 'sometimes|boolean',
             'tva_active'        => 'sometimes|boolean',
             'tva_taux'          => 'sometimes|numeric|min:0.01|max:50',
             'timezone'       => 'sometimes|required|string|max:50',

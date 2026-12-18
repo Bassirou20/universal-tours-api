@@ -86,6 +86,8 @@
         $paid > 0.5                      => ['t-due', 'PARTIELLEMENT PAYÉE'],
         default                          => ['t-due', 'À RÉGLER'],
     };
+    // Une facture annulée ou en brouillon le dit toujours ; « Payée », « À régler »… seulement si l'agence le veut
+    $montrerEtat = in_array($facture->statut, ['annule', 'brouillon'], true) || ($agency->facture_afficher_statut ?? false);
     $dateFacture = $facture->date_facture ? \Carbon\Carbon::parse($facture->date_facture)->format('d/m/Y') : date('d/m/Y');
     $echeance    = $facture->due_date ? \Carbon\Carbon::parse($facture->due_date)->format('d/m/Y') : null;
 
@@ -134,7 +136,7 @@
 <div class="cadre">
     <table class="entete">
         <tr>
-            <td style="width:34%; padding-top:2px;"><span class="tampon {{ $etatClasse }}">{{ $etatLibelle }}</span></td>
+            <td style="width:34%; padding-top:2px;">@if($montrerEtat)<span class="tampon {{ $etatClasse }}">{{ $etatLibelle }}</span>@endif</td>
             <td>
                 <div class="titre">FACTURE N° {{ $facture->numero }}</div>
                 <div class="dates">

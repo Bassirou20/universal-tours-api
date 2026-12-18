@@ -79,9 +79,25 @@ class AgencyInvoiceDetailsTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
-    public function agency_without_logo_has_no_logo_on_pdf(): void
+    public function agency_without_logo_shows_the_hironda_logo_until_it_adds_its_own(): void
     {
-        // Plus de logo Universal Tours par défaut : sans logo, le PDF affiche le nom de l'agence
-        $this->assertNull($this->agency->fresh()->logoFilePath());
+        $agence = $this->agency->fresh();
+        $this->assertNull($agence->logo_url);
+        $this->assertSame(public_path('email/hironda-logo.png'), $agence->logoFilePath());
+        $this->assertFileExists($agence->logoFilePath());
+
+        // Les e-mails à ses clients aussi, avec son nom écrit dessous
+        $expediteur = \App\Support\ExpediteurAgence::pour($agence);
+        $this->assertStringEndsWith('/email/hironda-logo.png', $expediteur['logo']);
+        $entete = view()->file(resource_path('views/vendor/mail/html/entete-agence.blade.php'), ['agence' => $expediteur])->render();
+        $this->assertStringContainsString('hironda-logo.png', $entete);
+        $this->assertStringContainsString(e($agence->name), $entete);
+
+        // Dès qu'elle met le sien, c'est le sien (fichier introuvable : son nom, pas celui de Hironda)
+        $agence->forceFill(['logo_url' => 'http://localhost/storage/agency-logos/absent.png']);
+        $this->assertNull($agence->logoFilePath());
+        $expediteur = \App\Support\ExpediteurAgence::pour($agence);
+        $this->assertSame('http://localhost/storage/agency-logos/absent.png', $expediteur['logo']);
+        $this->assertFalse($expediteur['logo_hironda']);
     }
 }

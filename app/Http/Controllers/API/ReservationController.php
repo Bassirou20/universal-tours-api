@@ -178,7 +178,7 @@ class ReservationController extends Controller
                 'montant_sous_total' => $montantSousTotal,
                 'montant_taxes' => $montantTaxes,
                 'montant_total' => $montantTotal,
-                ...self::fournisseurDe($data, Reservation::TYPE_BILLET_AVION),
+                ...Fournisseur::pourVente($data, Reservation::TYPE_BILLET_AVION),
                 'notes' => $data['notes'] ?? null,
             ]);
 
@@ -298,7 +298,7 @@ class ReservationController extends Controller
                 'montant_sous_total' => $montantSousTotal,
                 'montant_taxes' => $montantTaxes,
                 'montant_total' => $montantTotal,
-                ...self::fournisseurDe($data, Reservation::TYPE_ASSURANCE),
+                ...Fournisseur::pourVente($data, Reservation::TYPE_ASSURANCE),
 
                 'notes' => $data['notes'] ?? null,
             ]);
@@ -514,6 +514,8 @@ class ReservationController extends Controller
             'montant_total' => $montantTotal,
 
             'notes' => $data['notes'] ?? null,
+            // Hôtel, voiture : le fournisseur (hôtel, loueur, réceptif), comme pour les billets
+            ...(in_array($type, [Reservation::TYPE_HOTEL, Reservation::TYPE_VOITURE], true) ? Fournisseur::pourVente($data, $type) : []),
         ]);
 
         // Participants seulement si evenement (selon ta règle)
@@ -588,14 +590,16 @@ class ReservationController extends Controller
     /**
      * GET /reservations/fournisseurs?vente=billet_avion : les fournisseurs enregistrés de l'agence,
      * pour la liste « Fournisseur » d'une vente. Seulement ceux du type qui sert cette vente
-     * (billets pour un billet, assurances pour une assurance), plus ceux dont le type n'est pas
+     * (billets pour un billet, visas pour une demande de visa), plus ceux dont le type n'est pas
      * encore précisé. Ouvert à tous les membres : la page Fournisseurs reste aux responsables.
      */
     public function fournisseurs(Request $request)
     {
         $type = Fournisseur::typePourVente($request->query('vente'));
+        $inclure = (int) $request->query('inclure'); // celui de la vente modifiée, même d'un autre type
         $liste = Fournisseur::query()
-            ->when($type, fn ($q) => $q->where(fn ($w) => $w->where('type', $type)->orWhereNull('type')))
+            ->when($type, fn ($q) => $q->where(fn ($w) => $w->where('type', $type)->orWhereNull('type')
+                ->when($inclure > 0, fn ($w) => $w->orWhere('id', $inclure))))
             ->get(['id', 'nom', 'type'])
             ->map(fn (Fournisseur $f) => ['id' => $f->id, 'nom' => trim((string) $f->nom), 'type' => $f->type])
             ->filter(fn ($f) => $f['nom'] !== '')
@@ -607,35 +611,27 @@ class ReservationController extends Controller
     }
 
     /**
-     * Fournisseur de l'achat : un fournisseur enregistré (fournisseur_id), ou un nouveau nom,
-     * alors ajouté aux fournisseurs de l'agence (sans doublon : la casse et les espaces
-     * ne comptent pas). Rien de choisi : aucun fournisseur.
-     * Le nom est gardé avec la vente : la dépense d'achat le reprend tel qu'enregistré.
-     * Le type du fournisseur suit la vente : un nouveau fournisseur pris pour un billet est
-     * un fournisseur de billets ; un fournisseur sans type le reçoit à sa première vente.
+     * PATCH /reservations/fournisseurs/{id} : modifier un fournisseur (nom, type) depuis une vente,
+     * sans passer par la page Fournisseurs. Responsables seulement. Deux fournisseurs de l'agence
+     * ne portent pas le même nom ; un nouveau nom suit dans ses ventes et ses dépenses.
      */
-    private static function fournisseurDe(array $data, ?string $typeVente): array
+    public function modifierFournisseur(Request $request, Fournisseur $fournisseur)
     {
-        $type = Fournisseur::typePourVente($typeVente);
-
-        if (! empty($data['fournisseur_id'])) {
-            $f = Fournisseur::find($data['fournisseur_id']); // limité à l'agence
-            if (! $f) {
-                throw ValidationException::withMessages(['fournisseur_id' => "Ce fournisseur n'existe pas dans votre agence."]);
-            }
-        } else {
-            $nom = trim((string) preg_replace('/\s+/u', ' ', (string) ($data['fournisseur_nom'] ?? '')));
-            if ($nom === '') {
-                return ['fournisseur_id' => null, 'fournisseur_nom' => null];
-            }
-            $f = Fournisseur::query()->whereRaw('LOWER(TRIM(nom)) = ?', [mb_strtolower($nom)])->first()
-                ?? Fournisseur::create(['nom' => mb_substr($nom, 0, 150), 'type' => $type]);
+        $data = $request->validate([
+            'nom' => ['required', 'string', 'max:150'],
+            'type' => ['nullable', Rule::in(array_keys(Fournisseur::TYPES))],
+        ], ['nom.required' => 'Le nom est requis.', 'type.in' => "Ce type n'existe pas."]);
+        $nom = trim((string) preg_replace('/\s+/u', ' ', $data['nom']));
+        if ($nom === '') {
+            throw ValidationException::withMessages(['nom' => 'Le nom est requis.']);
         }
-        if ($type && ! $f->type) {
-            $f->update(['type' => $type]);
+        $doublon = Fournisseur::query()->whereKeyNot($fournisseur->id)->whereRaw('LOWER(TRIM(nom)) = ?', [mb_strtolower($nom)])->exists();
+        if ($doublon) {
+            throw ValidationException::withMessages(['nom' => 'Un autre fournisseur porte déjà ce nom.']);
         }
+        $fournisseur->update(['nom' => $nom, 'type' => $data['type'] ?? null]);
 
-        return ['fournisseur_id' => $f->id, 'fournisseur_nom' => mb_substr(trim((string) $f->nom), 0, 150)];
+        return response()->json(['data' => ['id' => $fournisseur->id, 'nom' => $fournisseur->nom, 'type' => $fournisseur->type]]);
     }
 
    /** Tout ou rien : un refus (prix sous le déjà payé, par exemple) ne laisse rien d'écrit. */
@@ -950,7 +946,7 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
 }
 
     if (array_key_exists('fournisseur_id', $data) || array_key_exists('fournisseur_nom', $data)) {
-        $data = array_merge($data, self::fournisseurDe($data, $reservation->type));
+        $data = array_merge($data, Fournisseur::pourVente($data, $reservation->type));
     }
 
     // Update reservation (champs communs / produit / forfait / montants etc.)
@@ -1184,7 +1180,7 @@ private function ensureUniqueReference(string $ref): string
 public function encaisser(Request $request, Reservation $reservation)
 {
     $data = $request->validate([
-        'statut' => ['prohibited'],
+        'statut' => ['prohibited'], 'modes.*.statut' => ['prohibited'],
     ] + PaiementController::regles(), PaiementController::messages());
 
     $userId = $request->user()?->id;

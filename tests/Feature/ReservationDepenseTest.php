@@ -255,4 +255,71 @@ class ReservationDepenseTest extends TestCase
         $this->assertSame(['Sans type'], $noms('/api/fournisseurs?type=aucun'));
         $this->assertCount(3, $noms('/api/fournisseurs'));
     }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function hotels_and_cars_have_their_supplier_too(): void
+    {
+        $h = $this->postJson('/api/reservations', ['type' => 'hotel', 'client_id' => $this->client->id, 'nombre_personnes' => 1, 'montant_total' => 300000,
+            'fournisseur_nom' => 'Réceptif Teranga',
+            'hotel_details' => ['etablissement' => 'Hôtel Terrou-Bi', 'date_arrivee' => '2027-01-10', 'date_depart' => '2027-01-13']])->assertCreated()->json();
+        $this->assertSame('Réceptif Teranga', $h['fournisseur_nom']);
+        $this->assertSame('hotels', Fournisseur::withoutGlobalScopes()->find($h['fournisseur_id'])->type);
+
+        $v = $this->postJson('/api/reservations', ['type' => 'voiture', 'client_id' => $this->client->id, 'nombre_personnes' => 1, 'montant_total' => 90000,
+            'fournisseur_nom' => 'Loc Auto Dakar',
+            'car_details' => ['vehicule' => 'Toyota Corolla', 'date_prise' => '2027-01-10', 'date_restitution' => '2027-01-12']])->assertCreated()->json();
+        $loueur = Fournisseur::withoutGlobalScopes()->find($v['fournisseur_id']);
+        $this->assertSame('voitures', $loueur->type);
+
+        // Changement depuis la fiche de la vente
+        $this->putJson("/api/reservations/{$h['id']}", ['fournisseur_id' => null, 'fournisseur_nom' => null])->assertOk()->assertJsonPath('fournisseur_id', null);
+
+        // La liste d'une voiture : les loueurs (et ceux sans type), plus celui de la vente modifiée même d'un autre type
+        $ids = fn ($url) => collect($this->getJson($url)->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertSame([$loueur->id], $ids('/api/reservations/fournisseurs?vente=voiture'));
+        $this->assertEqualsCanonicalizing([$loueur->id, $h['fournisseur_id']], $ids("/api/reservations/fournisseurs?vente=voiture&inclure={$h['fournisseur_id']}"));
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function a_manager_modifies_a_supplier_from_a_sale_and_its_new_name_follows_everywhere(): void
+    {
+        $r = $this->billet(['fournisseur_nom' => 'Senegal Conso']);
+        $id = $r['fournisseur_id'];
+        Tenant::set($this->agencyId, false);
+        Fournisseur::create(['agency_id' => $this->agencyId, 'nom' => 'Allianz', 'type' => 'assurances']);
+        $manuelle = Depense::create(['agency_id' => $this->agencyId, 'date_depense' => now()->toDateString(), 'categorie' => 'autre', 'libelle' => 'Frais',
+            'fournisseur_nom' => 'Senegal Conso', 'montant' => 1000, 'statut' => 'paye']);
+        Tenant::reset();
+
+        $this->patchJson("/api/reservations/fournisseurs/{$id}", ['nom' => '  Sénégal  Conso ', 'type' => 'autre'])->assertOk()
+            ->assertExactJson(['data' => ['id' => $id, 'nom' => 'Sénégal Conso', 'type' => 'autre']]);
+        $this->assertSame('Sénégal Conso', $this->getJson("/api/reservations/{$r['id']}")->assertOk()->json('fournisseur_nom'), 'La vente prend le nouveau nom.');
+        $this->assertSame('Sénégal Conso', $this->achat($r['id'])->fournisseur_nom, "La dépense d'achat aussi.");
+        $this->assertSame('Sénégal Conso', $manuelle->fresh()->fournisseur_nom, 'Et les dépenses saisies à son nom.');
+
+        // Deux fournisseurs ne portent pas le même nom ; le type doit exister
+        $this->patchJson("/api/reservations/fournisseurs/{$id}", ['nom' => 'allianz', 'type' => 'billets'])->assertStatus(422)->assertJsonValidationErrors('nom');
+        $this->patchJson("/api/reservations/fournisseurs/{$id}", ['nom' => 'X', 'type' => 'banane'])->assertStatus(422)->assertJsonValidationErrors('type');
+
+        // Un agent le modifie aussi ; une autre agence ne voit pas celui-ci
+        $agent = User::create([
+            'agency_id' => $this->agencyId, 'nom' => 'Agent', 'prenom' => 'Test', 'role' => User::ROLE_AGENT, 'actif' => true,
+            'email' => 'agent-' . Str::lower(Str::random(10)) . '@test.local', 'password' => Hash::make('password'),
+        ]);
+        $this->actingAs($agent, 'sanctum');
+        $this->patchJson("/api/reservations/fournisseurs/{$id}", ['nom' => 'Sénégal Conso', 'type' => 'billets'])->assertOk()->assertJsonPath('data.type', 'billets');
+
+        do { $prefix = strtoupper(Str::random(3)); } while (Agency::withTrashed()->where('ref_prefix', $prefix)->exists());
+        $autre = Agency::create([
+            'name' => 'Autre ' . Str::random(4), 'slug' => 'autre-' . Str::lower(Str::random(8)), 'ref_prefix' => $prefix,
+            'plan' => Agency::PLAN_STANDARD, 'status' => Agency::STATUS_ACTIVE, 'next_billing_at' => now()->addMonth(),
+        ]);
+        $proprio = User::create([
+            'agency_id' => $autre->id, 'nom' => 'Autre', 'prenom' => 'Owner', 'role' => User::ROLE_OWNER, 'actif' => true,
+            'email' => 'autre-' . Str::lower(Str::random(10)) . '@test.local', 'password' => Hash::make('password'),
+        ]);
+        $this->actingAs($proprio, 'sanctum');
+        $this->patchJson("/api/reservations/fournisseurs/{$id}", ['nom' => 'Pirate', 'type' => 'billets'])->assertNotFound();
+        $this->assertSame('Sénégal Conso', Fournisseur::withoutGlobalScopes()->find($id)->nom);
+    }
 }

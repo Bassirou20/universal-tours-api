@@ -3,24 +3,22 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
-use App\Models\Agency;
 use App\Models\Client;
 use App\Models\ClientAvoir;
+use App\Models\User;
 use App\Services\AvoirService;
+use App\Support\RecuPdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Barryvdh\DomPDF\Facade\Pdf;
 
 class AvoirController extends Controller
 {
-    /** Tolérance pour les comparaisons de montants décimaux. */
-    private const EPSILON = 0.00001;
-
     // ─── Liste paginée ────────────────────────────────────────────────────────
 
     public function index(Request $request)
     {
-        $q = ClientAvoir::with(['client:id,prenom,nom,email,telephone', 'user:id,nom,prenom', 'facture:id,numero', ClientAvoir::AVEC_CREATEUR])
+        // Les mouvements annulés restent dans la liste, barrés
+        $q = ClientAvoir::avecAnnules()->with(['client:id,prenom,nom,email,telephone', 'user:id,nom,prenom', 'facture:id,numero', ClientAvoir::AVEC_CREATEUR])
             ->creePar($request->integer('cree_par') ?: null)
             ->orderByDesc('created_at');
 
@@ -28,8 +26,10 @@ class AvoirController extends Controller
             $q->where('client_id', (int) $clientId);
         }
 
-        if ($type = $request->get('type')) {
-            $q->where('type', $type);
+        if (($type = $request->get('type')) === 'annule') {
+            $q->whereNotNull('annule_le');
+        } elseif ($type) {
+            $q->where('type', $type)->whereNull('annule_le');
         }
 
         if ($search = $request->get('search')) {
@@ -52,7 +52,8 @@ class AvoirController extends Controller
             'avoir'        => $avoir,
             'solde_actuel' => ClientAvoir::soldeForClient((int) $avoir->client_id),
             'remboursement'=> str_starts_with((string) $avoir->reference, 'AV-RMB'),
-            'supprimable'  => $avoir->paiement_id === null,
+            'annulable'    => $avoir->annulable(),
+            'annule_par'   => $avoir->annule_par ? trim((string) User::find($avoir->annule_par)?->prenom . ' ' . (string) User::find($avoir->annule_par)?->nom) : null,
         ]);
     }
 
@@ -60,11 +61,12 @@ class AvoirController extends Controller
 
     /**
      * Le montant et le type ne se modifient pas : ils fondent le solde du client.
-     * Pour corriger un montant, supprimer le mouvement puis en saisir un nouveau.
+     * Pour corriger un montant, annuler le mouvement puis en saisir un nouveau.
      */
     public function update(Request $request, ClientAvoir $avoir)
     {
         $this->authorize('update', $avoir);
+        abort_if($avoir->annule_le !== null, 422, 'Ce mouvement est annulé : il ne se modifie plus.');
         $data = $request->validate([
             'reference'  => 'sometimes|nullable|string|max:100',
             'notes'      => 'sometimes|nullable|string|max:1000',
@@ -81,15 +83,9 @@ class AvoirController extends Controller
 
     public function recu(ClientAvoir $avoir)
     {
-        $avoir->load(['client', 'user:id,nom,prenom', 'facture:id,numero']);
-        $agency = Agency::find($avoir->agency_id);
-        $pdf = Pdf::loadView('pdf.avoir', [
-            'avoir'       => $avoir,
-            'agency'      => $agency,
-            'logoPath'    => $agency?->logoFilePath(),
-            'soldeActuel' => ClientAvoir::soldeForClient((int) $avoir->client_id),
-        ])->setPaper('a5');
-        return $pdf->stream("recu-{$avoir->reference}.pdf", ['Attachment' => false]);
+        abort_if($avoir->annule_le !== null, 422, "Il n'y a pas de reçu pour un mouvement annulé.");
+
+        return RecuPdf::avoir($avoir)->stream("recu-{$avoir->reference}.pdf", ['Attachment' => false]);
     }
 
     // ─── Statistiques globales du portefeuille (KPI) ──────────────────────────
@@ -234,62 +230,30 @@ class AvoirController extends Controller
         });
     }
 
-    // ─── Supprimer (admin uniquement) ─────────────────────────────────────────
+    // ─── Annuler (responsables) ───────────────────────────────────────────────
 
-    /**
-     * Supprime une ligne d'avoir tout en gardant le portefeuille cohérent.
-     *
-     * Deux pièges si on supprime « bêtement » :
-     *  1. les snapshots `solde_apres` des lignes suivantes deviennent faux ;
-     *  2. supprimer un DÉPÔT sur lequel s'appuie une UTILISATION ultérieure
-     *     ferait passer le solde dans le rouge.
-     *
-     * On rejoue donc la chaîne (ordre de création) SANS la ligne ciblée : si le
-     * solde courant deviendrait négatif on refuse (422) ; sinon on supprime et on
-     * recale les snapshots `solde_apres` restants.
-     */
+    /** POST /avoirs/{avoir}/annuler {motif} : le mouvement reste visible, barré, et ne compte plus. */
+    public function annuler(Request $request, ClientAvoir $avoir)
+    {
+        $this->authorize('delete', $avoir);
+        $data = $request->validate(['motif' => ['required', 'string', 'max:500']], ['motif.required' => 'Indiquez pourquoi ce mouvement est annulé.']);
+        $a = AvoirService::annuler($avoir, trim($data['motif']), $request->user()?->id);
+
+        return response()->json([
+            'message' => 'Mouvement annulé.', 'avoir' => $a->load(['client:id,prenom,nom', 'facture:id,numero']),
+            'solde_actuel' => ClientAvoir::soldeForClient((int) $a->client_id),
+        ]);
+    }
+
+    /** Ancienne suppression : elle annule aussi. Un paiement par avoir demande un motif (annuler). */
     public function destroy(Request $request, ClientAvoir $avoir)
     {
-        // Autorisation déléguée à ClientAvoirPolicy::delete (owner|admin).
-        // Lève une AuthorizationException (403) avec son message si refusé.
         $this->authorize('delete', $avoir);
-
         if ($avoir->paiement_id !== null) {
-            return response()->json([
-                'message' => "Cette utilisation correspond à un paiement par avoir d'une facture : "
-                    . "supprimez ou annulez ce paiement depuis la facture, l'avoir sera recrédité automatiquement.",
-            ], 422);
+            return response()->json(['message' => "Cette utilisation est le paiement d'une facture : annulez-la en indiquant le motif."], 422);
         }
+        AvoirService::annuler($avoir, null, $request->user()?->id);
 
-        return DB::transaction(function () use ($avoir) {
-            $lignes = ClientAvoir::where('client_id', $avoir->client_id)
-                ->where('id', '!=', $avoir->id)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
-
-            // 1) Vérifier que la chaîne reste cohérente sans la ligne supprimée.
-            $running = 0.0;
-            foreach ($lignes as $ligne) {
-                $running += $ligne->type === 'depot'
-                    ? (float) $ligne->montant
-                    : -(float) $ligne->montant;
-
-                if ($running < -self::EPSILON) {
-                    return response()->json([
-                        'message' => "Suppression impossible : une utilisation d'avoir s'appuie sur cette "
-                            . "ligne et le solde du client deviendrait négatif. Supprimez d'abord les "
-                            . "utilisations concernées.",
-                    ], 422);
-                }
-            }
-
-            // 2) Chaîne cohérente : supprimer puis recaler les snapshots restants.
-            $clientId = (int) $avoir->client_id;
-            $avoir->delete();
-            AvoirService::recomputeChain($clientId);
-
-            return response()->noContent();
-        });
+        return response()->noContent();
     }
 }

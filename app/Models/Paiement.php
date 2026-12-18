@@ -43,6 +43,7 @@ class Paiement extends Model
     'agency_id',
     'facture_id',
     'lot',
+    'versement', // même versement réglé en plusieurs modes
     'user_id',
     'montant',
     'mode_paiement',

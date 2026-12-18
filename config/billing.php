@@ -14,15 +14,16 @@ return [
     | Tarifs des formules (montant mensuel en devise de facturation)
     |--------------------------------------------------------------------------
     |
-    | Trois formules depuis le 2026-12-09 (Starter retirée, ses agences
-    | passées en Standard). enterprise = null → sur devis (pas de paiement
-    | en ligne). Ces montants sont la source de vérité côté backend (checkout,
+    | Quatre formules depuis le 2026-12-18 : Basic (clé « standard », gardée
+    | pour les agences et paiements existants), Pro, Premium et Entreprise.
+    | enterprise = null → sur devis (pas de paiement en ligne). Ces montants sont la source de vérité côté backend (checkout,
     | webhook). Le front les affiche aussi : src/lib/formules.ts, à garder
     | alignés.
     */
     'plans' => [
-        'standard'   => (int) env('BILLING_PRICE_STANDARD', 17800),
-        'pro'        => (int) env('BILLING_PRICE_PRO', 31200),
+        'standard'   => (int) env('BILLING_PRICE_STANDARD', 15800),
+        'pro'        => (int) env('BILLING_PRICE_PRO', 28950),
+        'premium'    => (int) env('BILLING_PRICE_PREMIUM', 45900),
         'enterprise' => null, // sur devis
     ],
 
@@ -44,7 +45,9 @@ return [
     |
     | Source de vérité de l'enforcement « accès selon la formule » :
     |   - max_users : nombre maximum d'utilisateurs ACTIFS (null = illimité).
-    |                 Aligné sur la page Tarifs (Standard 3, Pro ∞).
+    |                 Aligné sur la page Tarifs (Basic 1, Pro 5, Premium 10,
+    |                 Entreprise ∞). Une agence déjà au-delà garde ses comptes,
+    |                 mais ne peut plus en ajouter.
     |   - modules   : modules premium débloqués par la formule. Gating appliqué
     |                 via le middleware `plan:<module>` (cf EnsurePlanFeature).
     |
@@ -64,9 +67,10 @@ return [
     */
     'limits' => [
         'trial'      => ['max_users' => 10,   'modules' => ['suppliers_expenses', 'dossiers', 'suivi_client']],
-        'inconnue'   => ['max_users' => 3,    'modules' => []],
-        'standard'   => ['max_users' => 3,    'modules' => ['suppliers_expenses']],
-        'pro'        => ['max_users' => null, 'modules' => ['suppliers_expenses', 'dossiers', 'suivi_client']],
+        'inconnue'   => ['max_users' => 1,    'modules' => []],
+        'standard'   => ['max_users' => 1,    'modules' => ['suppliers_expenses']],
+        'pro'        => ['max_users' => 5,    'modules' => ['suppliers_expenses', 'dossiers', 'suivi_client']],
+        'premium'    => ['max_users' => 10,   'modules' => ['suppliers_expenses', 'dossiers', 'suivi_client']],
         'enterprise' => ['max_users' => null, 'modules' => ['suppliers_expenses', 'dossiers', 'suivi_client']],
     ],
 

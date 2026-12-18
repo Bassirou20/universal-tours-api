@@ -191,7 +191,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
 
     // Dossiers clients : regrouper les achats d'un client pour un même voyage (rien ne change pour l'argent).
     // Formule Pro et plus (module « dossiers ») : une facture unique déjà faite reste une facture
-    // ordinaire, payable et visible dans Factures, même si l'agence repasse en Standard.
+    // ordinaire, payable et visible dans Factures, même si l'agence repasse en Basic.
     Route::middleware('plan:dossiers')->group(function () {
         Route::get('dossiers/suggestions', [\App\Http\Controllers\API\DossierController::class, 'suggestions']);
         Route::post('dossiers/suggestions/ignorer', [\App\Http\Controllers\API\DossierController::class, 'ignorer']);
@@ -220,7 +220,11 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
         Route::post('reservations/import', [\App\Http\Controllers\API\ReservationImportController::class, 'importer'])->middleware('throttle:10,1');
         // État des ventes du mois (prix d'achat et frais : réservé aux responsables)
         Route::get('rapports/etat-ventes', [\App\Http\Controllers\API\RapportController::class, 'etatVentes']);
+        // Chiffre d'affaires mois par mois, et année par année
+        Route::get('rapports/chiffre-affaires', [\App\Http\Controllers\API\RapportController::class, 'chiffreAffaires']);
     });
+    // Modifier un fournisseur (nom, type) sans quitter la vente : tous les membres, comme la page Fournisseurs
+    Route::patch('reservations/fournisseurs/{fournisseur}', [ReservationController::class, 'modifierFournisseur']);
     Route::apiResource('reservations', ReservationController::class);
     Route::post('reservations/{reservation}/confirmer', [ReservationController::class, 'confirmer']);
     Route::post('reservations/{reservation}/annuler', [ReservationController::class, 'annuler']);
@@ -278,9 +282,17 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::post('factures/{facture}/pdf', [FactureController::class, 'pdfStream']);
     Route::delete('/factures/{facture}', [FactureController::class, 'destroy']);
 
-    // Dépenses — module premium « Fournisseurs & dépenses » (formule Standard+)
+    // Dépenses — module premium « Fournisseurs & dépenses » (toutes les formules)
     Route::apiResource('depenses', DepenseController::class)
         ->middleware('plan:suppliers_expenses');
+    // Fournisseurs : même module, ouverts à tous les membres de l'agence, agents compris (2026-12-18)
+    Route::middleware('plan:suppliers_expenses')->group(function () {
+        // Avant la ressource : « export » et « import » ne doivent pas être lus comme un id
+        Route::get('fournisseurs/export', [FournisseurController::class, 'export']);
+        Route::get('fournisseurs/import/modele', [FournisseurController::class, 'modele']);
+        Route::post('fournisseurs/import', [FournisseurController::class, 'import'])->middleware('throttle:20,1');
+        Route::apiResource('fournisseurs', FournisseurController::class);
+    });
 
     // Avoirs clients (wallet / crédit prépayé)
     Route::get('avoirs/stats', [AvoirController::class, 'stats']);
@@ -289,6 +301,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::get('avoirs/{avoir}', [AvoirController::class, 'show'])->whereNumber('avoir');
     Route::patch('avoirs/{avoir}', [AvoirController::class, 'update'])->whereNumber('avoir');
     Route::get('avoirs/{avoir}/recu', [AvoirController::class, 'recu'])->whereNumber('avoir');
+    Route::post('avoirs/{avoir}/annuler', [AvoirController::class, 'annuler'])->whereNumber('avoir');
     Route::delete('avoirs/{avoir}', [AvoirController::class, 'destroy']);
     Route::get('clients/{client}/avoirs', [AvoirController::class, 'clientHistory']);
     Route::get('clients/{client}/solde-avoir', [AvoirController::class, 'solde']);
@@ -326,10 +339,6 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
         Route::post('agency/me/cachet',   [AgencyController::class, 'uploadCachet']);
         Route::get('agency/me/cachet',    [AgencyController::class, 'showCachet']);
         Route::delete('agency/me/cachet', [AgencyController::class, 'deleteCachet']);
-
-        // Fournisseurs — module premium « Fournisseurs & dépenses » (formule Standard+)
-        Route::apiResource('fournisseurs', FournisseurController::class)
-            ->middleware('plan:suppliers_expenses');
 
         // Users (admin-only CRUD)
         Route::get('users/export',                 [UserController::class, 'export']);

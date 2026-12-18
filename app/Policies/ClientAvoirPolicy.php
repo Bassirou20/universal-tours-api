@@ -9,7 +9,7 @@ use Illuminate\Auth\Access\Response;
 class ClientAvoirPolicy
 {
     /**
-     * Seul un responsable (owner) ou un administrateur peut supprimer un avoir.
+     * Seul un responsable (owner) ou un administrateur peut annuler un mouvement d'avoir.
      *
      * Auparavant le contrôleur exigeait `role === 'admin'`, ce qui bloquait à
      * tort le propriétaire de l'agence (role = owner). On s'appuie désormais sur
@@ -27,6 +27,6 @@ class ClientAvoirPolicy
     {
         return $user->isAdmin()
             ? Response::allow()
-            : Response::deny("Seul un administrateur peut supprimer un avoir.");
+            : Response::deny("Seul un responsable peut annuler un mouvement d'avoir.");
     }
 }

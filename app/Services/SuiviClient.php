@@ -306,7 +306,7 @@ class SuiviClient
      * Paiement reçu vu du client : un paiement réparti sur la facture d'un dossier
      * se montre en un seul versement, avec la facture qu'il règle.
      *
-     * @return array{0: Paiement, 1: Facture}
+     * @return array{0: Paiement, 1: Facture, 2: array} et le détail par mode s'il y en a plusieurs
      */
     public static function paiementPourRecu(Reservation|DemandeVisa|Dossier $d, int $id): array
     {
@@ -314,7 +314,9 @@ class SuiviClient
         $f = $p->facture;
         $g = $f?->groupe_id ? Facture::find($f->groupe_id) : null;
 
-        return [FactureDossier::avecMontantDuLot($p), $g && $g->statut !== 'annule' ? $g : $f];
+        [$vue, $modes] = EncaissementService::versement($p);
+
+        return [$vue, $g && $g->statut !== 'annule' ? $g : $f, $modes];
     }
 
     /** Échéances à venir et passées des factures remises au client, dans l'ordre des dates. */
@@ -518,17 +520,18 @@ class SuiviClient
         ]);
     }
 
-    /** Un versement réparti sur plusieurs achats reste une seule ligne, à son montant total. */
+    /** Un versement réparti sur plusieurs achats, ou réglé en plusieurs modes, reste une seule ligne, à son montant total. */
     private static function paiements(Reservation|DemandeVisa|Dossier $d): array
     {
         return Paiement::where('statut', 'recu')->whereIn('facture_id', self::idsArgent($d))
             ->orderBy('id')->get()
-            ->groupBy(fn (Paiement $p) => $p->lot ?: 'p' . $p->id)
-            ->map(fn ($parts) => ['p' => $parts->first(), 'montant' => round((float) $parts->sum('montant'), 2)])
+            ->groupBy(fn (Paiement $p) => $p->versement ?: $p->lot ?: 'p' . $p->id)
+            ->map(fn ($parts) => ['p' => $parts->first(), 'montant' => round((float) $parts->sum('montant'), 2),
+                'modes' => $parts->pluck('mode_paiement')->unique()->map(fn ($m) => self::mode((string) $m))->implode(', ')])
             ->sortByDesc(fn ($x) => sprintf('%s-%012d', Carbon::parse($x['p']->date_paiement ?? $x['p']->created_at)->toDateString(), $x['p']->id))
             ->take(20)
             ->map(fn ($x) => ['id' => $x['p']->id, 'montant' => $x['montant'], 'date' => self::date($x['p']->date_paiement),
-                'mode' => self::MODES[$x['p']->mode_paiement] ?? $x['p']->mode_paiement])
+                'mode' => $x['modes']])
             ->values()->all();
     }
 

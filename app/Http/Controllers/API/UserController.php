@@ -208,8 +208,7 @@ class UserController extends Controller
         if ($agency && ! is_super_admin() && ! $agency->canAddUser()) {
             return response()->json([
                 'code'    => 'user_limit_reached',
-                'message' => "Votre formule « {$agency->plan} » est limitée à {$agency->userLimit()} utilisateur(s) actif(s). "
-                    . "Passez à une formule supérieure pour en ajouter davantage.",
+                'message' => self::limiteAtteinte($agency) . ' Passez à une formule supérieure pour en ajouter davantage.',
                 'limit'   => $agency->userLimit(),
                 'current' => $agency->activeUsersCount(),
             ], 403);
@@ -272,6 +271,14 @@ class UserController extends Controller
         return null;
     }
 
+    /** « La formule Pro permet 5 utilisateurs actifs. » */
+    private static function limiteAtteinte(\App\Models\Agency $agency): string
+    {
+        $n = (int) $agency->userLimit();
+
+        return 'La formule ' . \App\Services\SubscriptionService::nom($agency->plan) . " permet {$n} utilisateur" . ($n > 1 ? 's actifs.' : ' actif.');
+    }
+
     /** Réactiver un compte occupe une place de la formule, comme en créer un. */
     private function placeDisponible(int $combien = 1): ?\Illuminate\Http\JsonResponse
     {
@@ -283,7 +290,7 @@ class UserController extends Controller
         if ($limite !== null && $agency->activeUsersCount() + $combien > $limite) {
             return response()->json([
                 'code' => 'user_limit_reached', 'limit' => $limite, 'current' => $agency->activeUsersCount(),
-                'message' => "Votre formule « {$agency->plan} » est limitée à {$limite} utilisateur(s) actif(s). Désactivez un compte ou changez de formule.",
+                'message' => self::limiteAtteinte($agency) . ' Désactivez un compte ou changez de formule.',
             ], 403);
         }
 

@@ -25,7 +25,7 @@
 </head>
 <body>
 <table class="hdr"><tr>
-    <td>@if($logoPath && file_exists($logoPath))<img src="{{ $logoPath }}" style="max-width:140px;max-height:46px">@else<span class="brand" style="color: {{ $color }}">{{ $agency->name ?? '' }}</span>@endif</td>
+    <td>@if($logoPath && file_exists($logoPath))<img src="{{ $logoPath }}" style="max-width:140px;max-height:46px">@if(! $agency?->logo_url)<br><span class="brand" style="color: {{ $color }}">{{ $agency->name ?? '' }}</span>@endif @else<span class="brand" style="color: {{ $color }}">{{ $agency->name ?? '' }}</span>@endif</td>
     <td style="text-align:right" class="muted">Édité le {{ now()->format('d/m/Y') }}</td>
 </tr></table>
 <h1 style="color: {{ $color }}">{{ $depart->voyage?->nom }}</h1>

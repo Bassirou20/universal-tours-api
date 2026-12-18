@@ -40,6 +40,9 @@ class Agency extends Model
 
     // ── Constantes pour éviter les magic strings ─────────────────────────────
 
+    /** Logo de Hironda (dans public/), pour les documents d'une agence qui n'a pas encore le sien. */
+    public const LOGO_PAR_DEFAUT = 'email/hironda-logo.png';
+
     public const STATUS_TRIAL     = 'trial';
     public const STATUS_ACTIVE    = 'active';
     public const STATUS_PAST_DUE  = 'past_due';
@@ -50,8 +53,9 @@ class Agency extends Model
     public const STATUTS_EN_SERVICE = [self::STATUS_TRIAL, self::STATUS_ACTIVE, self::STATUS_PAST_DUE];
 
     public const PLAN_TRIAL      = 'trial';
-    public const PLAN_STANDARD   = 'standard';
+    public const PLAN_STANDARD   = 'standard'; // affichée « Basic »
     public const PLAN_PRO        = 'pro';
+    public const PLAN_PREMIUM    = 'premium';
     public const PLAN_ENTERPRISE = 'enterprise';
 
     // ── Mass assignment ──────────────────────────────────────────────────────
@@ -65,6 +69,8 @@ class Agency extends Model
         'address',
         'logo_url',
         'invoice_footer',
+        // Tampon « Payée », « À régler »… sur la facture : non par défaut
+        'facture_afficher_statut',
         // Mentions légales et coordonnées de paiement (factures / devis PDF)
         'legal_mentions',
         'paiement_mobile',
@@ -99,6 +105,7 @@ class Agency extends Model
     protected $casts = [
         'cotation_reglages' => 'array',
         'tva_active' => 'boolean',
+        'facture_afficher_statut' => 'boolean',
         'tva_taux' => 'float',
         'voyage_reglages' => 'array',
         'doublons_ignores' => 'array',
@@ -188,12 +195,13 @@ class Agency extends Model
      */
     /**
      * Chemin physique du logo pour les PDF (DomPDF n'accède pas au réseau).
-     * null si l'agence n'a pas de logo : le PDF affiche alors son nom.
+     * Tant que l'agence n'a pas mis le sien, celui de Hironda (son nom reste écrit à côté).
+     * null seulement si son fichier est introuvable : le PDF affiche alors son nom.
      */
     public function logoFilePath(): ?string
     {
         if (! $this->logo_url) {
-            return null;
+            return public_path(self::LOGO_PAR_DEFAUT);
         }
         if (preg_match('#/storage/(.+)$#', $this->logo_url, $m)) {
             $path = storage_path('app/public/' . $m[1]);
@@ -274,7 +282,7 @@ class Agency extends Model
 
         return $limits[$this->plan]
             ?? $limits['inconnue']
-            ?? ['max_users' => 3, 'modules' => []];
+            ?? ['max_users' => 1, 'modules' => []];
     }
 
     /**

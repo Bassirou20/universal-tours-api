@@ -8,14 +8,19 @@ use App\Models\DocumentSuivi;
 use App\Models\Facture;
 use App\Models\Paiement;
 use App\Models\Reservation;
+use App\Observers\PaiementObserver;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Toute entrée ou sortie d'argent sur une facture passe par ici, facture verrouillée :
  * jamais plus que le reste à payer, jamais sur une facture ou un dossier annulé, et un
  * double clic n'enregistre qu'un paiement. Sur la facture d'un dossier, le paiement est
  * réparti sur ses achats (voir FactureDossier) ; ses parts s'annulent et se confirment ensemble.
+ *
+ * Un versement peut être réglé en plusieurs modes (`modes`) : un paiement par mode, tous ou
+ * aucun. Chacun se corrige et s'annule seul ; le reçu les réunit.
  */
 class EncaissementService
 {
@@ -24,6 +29,15 @@ class EncaissementService
 
     public static function encaisser(Facture $facture, array $d, ?int $userId): Paiement
     {
+        if (! empty($d['modes'])) {
+            return DB::transaction(function () use ($facture, $d, $userId) {
+                $f = self::verrou($facture);
+                // Le total d'abord : un chèque en attente ne réduit pas encore le reste
+                self::verifierReste($f, self::totalModes($d));
+
+                return self::enPlusieursModes($f, $d, fn (array $ligne) => self::encaisser($f->fresh(), $ligne, $userId));
+            });
+        }
         if ($facture->estGroupe()) {
             return FactureDossier::encaisser($facture, $d, $userId);
         }
@@ -41,13 +55,80 @@ class EncaissementService
             $p = $f->paiements()->create([
                 'montant' => $montant, 'mode_paiement' => $d['mode_paiement'], 'reference' => ($d['reference'] ?? null) ?: null,
                 'statut' => $statut, 'date_paiement' => ($d['date_paiement'] ?? null) ?: now()->toDateString(), 'notes' => ($d['notes'] ?? null) ?: null,
-            ]);
+            ] + self::lienVersement($d));
             if ($p->mode_paiement === Paiement::MODE_AVOIR && $statut === 'recu') {
                 AvoirService::consumeForFacture($f, $montant, $userId, $p->id);
             }
 
             return $p;
         });
+    }
+
+    /** Montant d'un versement réglé en plusieurs modes. */
+    public static function totalModes(array $d): float
+    {
+        return round(array_sum(array_map(fn ($m) => (float) $m['montant'], $d['modes'])), 2);
+    }
+
+    /** Colonne qui relie les modes d'un même versement ; rien pour un paiement simple. */
+    public static function lienVersement(array $d): array
+    {
+        return empty($d['versement']) ? [] : ['versement' => $d['versement']];
+    }
+
+    /**
+     * Enregistre chaque mode avec $payer, puis prévient l'équipe une seule fois, pour le
+     * total reçu. À appeler dans une transaction : un mode refusé annule tous les autres.
+     */
+    public static function enPlusieursModes(Facture $f, array $d, callable $payer): Paiement
+    {
+        $commun = array_intersect_key($d, array_flip(['date_paiement', 'notes']));
+        $lien = count($d['modes']) > 1 ? ['versement' => (string) Str::uuid()] : [];
+        // Achat regroupé : le client ne connaît que la facture de son dossier
+        $vue = $f->groupe_id ? (Facture::find($f->groupe_id) ?? $f) : $f;
+        $avant = (string) $vue->statut;
+
+        $silence = PaiementObserver::$silencieux;
+        PaiementObserver::$silencieux = true;
+        try {
+            $lignes = collect($d['modes'])->map(fn (array $m) => $payer([
+                'montant' => $m['montant'], 'mode_paiement' => $m['mode_paiement'], 'reference' => $m['reference'] ?? null,
+                // L'avoir est déjà chez l'agence : il n'est jamais « en attente »
+                'statut' => $m['mode_paiement'] === Paiement::MODE_AVOIR ? 'recu' : (($m['statut'] ?? $d['statut'] ?? null) ?: 'recu'),
+            ] + $commun + $lien));
+        } finally {
+            PaiementObserver::$silencieux = $silence;
+        }
+
+        $recues = $lignes->where('statut', 'recu')->values();
+        if (! $silence && $recues->isNotEmpty()) {
+            PaiementObserver::notifierPaiement($vue, round((float) $recues->sum('montant'), 2), $recues->pluck('mode_paiement')->unique()->all(),
+                $recues->first()->id, $avant, (string) $vue->fresh()->statut, $vue->id !== $f->id ? $f : null);
+        }
+
+        return self::versement($recues->first() ?? $lignes->first())[0];
+    }
+
+    /**
+     * Le versement entier auquel appartient ce paiement, pour le reçu : son total reçu, et
+     * le détail par mode quand il y en a plusieurs.
+     *
+     * @return array{0: Paiement, 1: array<int, array{mode: string, montant: float, reference: ?string}>}
+     */
+    public static function versement(Paiement $p): array
+    {
+        $lignes = $p->versement && $p->statut === 'recu'
+            ? Paiement::where('versement', $p->versement)->where('statut', 'recu')->orderBy('id')->get() : collect();
+        $modes = $lignes->groupBy(fn (Paiement $x) => $x->lot ?: 'p' . $x->id)->map(fn ($parts) => [
+            'mode' => $parts->first()->mode_paiement, 'montant' => round((float) $parts->sum('montant'), 2), 'reference' => $parts->first()->reference,
+        ])->values();
+        if ($modes->count() < 2) {
+            return [FactureDossier::avecMontantDuLot($p), []];
+        }
+        $vue = clone $lignes->first();
+        $vue->montant = round((float) $lignes->sum('montant'), 2);
+
+        return [$vue, $modes->all()];
     }
 
     public static function modifier(Paiement $paiement, array $d, ?int $userId): Paiement

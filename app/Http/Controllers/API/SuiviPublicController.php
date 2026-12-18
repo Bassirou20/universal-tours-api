@@ -4,7 +4,6 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
-use App\Models\Agency;
 use App\Models\DemandeVisa;
 use App\Models\DocumentSuivi;
 use App\Models\Dossier;
@@ -16,7 +15,7 @@ use App\Models\Paiement;
 use App\Models\Reservation;
 use App\Services\NotificationService;
 use App\Services\SuiviClient;
-use Barryvdh\DomPDF\Facade\Pdf;
+use App\Support\RecuPdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -72,14 +71,9 @@ class SuiviPublicController extends Controller
     {
         $lien = $this->lien($request);
         $d = $lien->dossier();
-        [$paiement, $facture] = SuiviClient::paiementPourRecu($d, $id);
-        $agency = Agency::find($lien->agency_id);
+        [$paiement, $facture, $modes] = SuiviClient::paiementPourRecu($d, $id);
 
-        return Pdf::loadView('pdf.recu_paiement', [
-            'paiement'  => $paiement, 'facture' => $facture, 'agency' => $agency, 'logoPath' => $agency?->logoFilePath(),
-            'client'    => SuiviClient::nom($d->client), 'reference' => $d->reference, 'mode' => SuiviClient::mode((string) $paiement->mode_paiement),
-            'reglement' => SuiviClient::reglement($d),
-        ])->setPaper('a5')->stream("recu-{$paiement->id}.pdf", ['Attachment' => false]);
+        return RecuPdf::paiement($paiement, $facture, $modes, SuiviClient::reglement($d), $d->reference)->stream("recu-{$paiement->id}.pdf", ['Attachment' => false]);
     }
 
     public function document(Request $request, string $token, int $id)

@@ -68,7 +68,8 @@ class InscriptionController extends Controller
             'acompte.montant'       => ['nullable', 'numeric', 'min:0'],
             'acompte.mode_paiement' => ['required_with:acompte.montant', 'nullable', Rule::in(Paiement::MODES)],
             'acompte.reference'     => ['nullable', 'string', 'max:100'],
-        ] + $this->reglesCommunes(), $this->messages());
+            'acompte.modes.*.statut' => ['prohibited'],
+        ] + PaiementController::reglesModes('acompte.') + $this->reglesCommunes(), $this->messages());
 
         $i = InscriptionService::creer($data, (int) tenant_id(), $request->user()?->id);
 
@@ -126,12 +127,13 @@ class InscriptionController extends Controller
     public function encaisser(Request $request, Inscription $inscription)
     {
         $data = $request->validate([
-            'montant'       => ['required', 'numeric', 'min:1'],
-            'mode_paiement' => ['required', Rule::in(Paiement::MODES)],
+            'montant'       => ['required_without:modes', 'numeric', 'min:1'],
+            'mode_paiement' => ['required_without:modes', Rule::in(Paiement::MODES)],
+            'modes.*.statut' => ['prohibited'],
             'reference'     => ['nullable', 'string', 'max:100'],
             'notes'         => ['nullable', 'string', 'max:500'],
             'date_paiement' => ['nullable', 'date'],
-        ]);
+        ] + PaiementController::reglesModes(), PaiementController::messages());
         InscriptionService::encaisser($inscription, $data, $request->user()?->id);
 
         return response()->json($this->present($inscription->fresh()), 201);
@@ -163,7 +165,7 @@ class InscriptionController extends Controller
             'lignes.required'    => 'Ajoutez au moins une personne.',
             'acompte.mode_paiement.required_with' => "Choisissez le mode de paiement de l'acompte.",
             'voyageurs.*.date_naissance.before'   => 'Une date de naissance est dans le futur.',
-        ];
+        ] + PaiementController::messagesModes('acompte.');
     }
 
     /** Ligne de liste (attend `paye_calc` dans la requête). */

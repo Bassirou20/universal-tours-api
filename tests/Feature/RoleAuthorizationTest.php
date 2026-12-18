@@ -13,7 +13,7 @@ use Tests\TestCase;
  * Tests de contrôle d'accès par rôle (RoleMiddleware) au niveau HTTP.
  *
  * Vérifie que les barrières `role:...` tiennent réellement sur l'API :
- *   - un agent ne peut PAS atteindre les routes admin (users, fournisseurs, logs)
+ *   - un agent ne peut PAS atteindre les routes admin (users, logs) ; les fournisseurs lui sont ouverts
  *   - un owner/admin ne peut PAS atteindre les routes super-admin
  *   - un non-authentifié est rejeté (401)
  *   - un super_admin accède bien à son périmètre
@@ -111,10 +111,15 @@ class RoleAuthorizationTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
-    public function agent_cannot_access_fournisseurs(): void
+    public function agent_has_full_access_to_fournisseurs(): void
     {
         $this->auth($this->agent);
-        $this->getJson('/api/fournisseurs')->assertStatus(403);
+        $this->getJson('/api/fournisseurs')->assertOk();
+        $id = $this->postJson('/api/fournisseurs', ['nom' => 'Agent ' . Str::random(6), 'type' => 'billets'])->assertSuccessful()->json('fournisseur.id');
+        $this->getJson("/api/fournisseurs/{$id}")->assertOk();
+        $this->putJson("/api/fournisseurs/{$id}", ['nom' => 'Agent modifié ' . Str::random(6), 'type' => 'hotels'])->assertOk()->assertJsonPath('fournisseur.type', 'hotels');
+        $this->deleteJson("/api/fournisseurs/{$id}")->assertSuccessful();
+        $this->getJson("/api/fournisseurs/{$id}")->assertNotFound();
     }
 
     #[\PHPUnit\Framework\Attributes\Test]

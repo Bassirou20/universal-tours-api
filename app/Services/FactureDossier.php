@@ -321,7 +321,7 @@ class FactureDossier
                     $p = $f->paiements()->create([
                         'lot' => $lot, 'montant' => $part, 'mode_paiement' => $d['mode_paiement'], 'reference' => ($d['reference'] ?? null) ?: null,
                         'statut' => $statut, 'date_paiement' => ($d['date_paiement'] ?? null) ?: now()->toDateString(), 'notes' => ($d['notes'] ?? null) ?: null,
-                    ]);
+                    ] + EncaissementService::lienVersement($d));
                     if ($p->mode_paiement === Paiement::MODE_AVOIR && $statut === 'recu') {
                         AvoirService::consumeForFacture($f, $part, $userId, $p->id);
                     }
@@ -333,7 +333,7 @@ class FactureDossier
             $avant = (string) $g->statut;
             [, $apres] = PaiementObserver::syncStatut($g->fresh());
             if (! $silence && $statut === 'recu') {
-                PaiementObserver::notifierPaiement($g, $montant, (string) $d['mode_paiement'], $tete->id, $avant, $apres);
+                PaiementObserver::notifierPaiement($g, $montant, [(string) $d['mode_paiement']], $tete->id, $avant, $apres);
             }
 
             return self::avecMontantDuLot($tete);

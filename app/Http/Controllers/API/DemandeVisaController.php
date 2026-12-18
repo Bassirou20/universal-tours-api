@@ -10,7 +10,9 @@ use App\Models\DemandeVisa;
 use App\Models\DemandeVisaDemandeur;
 use App\Models\EvisaDocument;
 use App\Models\Facture;
+use App\Models\Fournisseur;
 use App\Models\Paiement;
+use App\Models\Reservation;
 use App\Observers\PaiementObserver;
 use App\Services\EncaissementService;
 use App\Services\FacturationService;
@@ -123,6 +125,7 @@ class DemandeVisaController extends Controller
         $demande = DB::transaction(function () use ($data) {
             $demandeurs = $data['demandeurs'];
             unset($data['demandeurs']);
+            $data = array_merge($data, Fournisseur::pourVente($data, Reservation::TYPE_EVISA));
 
             $demande = DemandeVisa::create($data + ['statut' => DemandeVisa::STATUT_CONSTITUTION]);
             $demande->refresh();
@@ -158,6 +161,9 @@ class DemandeVisaController extends Controller
         DB::transaction(function () use ($demande, $data) {
             $demandeurs = $data['demandeurs'] ?? null;
             unset($data['demandeurs']);
+            if (array_key_exists('fournisseur_id', $data) || array_key_exists('fournisseur_nom', $data)) {
+                $data = array_merge($data, Fournisseur::pourVente($data, Reservation::TYPE_EVISA));
+            }
             if (isset($data['statut'])) {
                 $this->annulerSiBesoin($demande, $data['statut'], []);
                 $this->applyStatutDates($demande, $data['statut']);
@@ -366,7 +372,7 @@ class DemandeVisaController extends Controller
     /** POST /demandes-visa/{demande}/encaisser */
     public function encaisser(Request $request, DemandeVisa $demande)
     {
-        $data = $request->validate(['statut' => ['prohibited']] + PaiementController::regles(), PaiementController::messages());
+        $data = $request->validate(['statut' => ['prohibited'], 'modes.*.statut' => ['prohibited']] + PaiementController::regles(), PaiementController::messages());
         DB::transaction(fn () => EncaissementService::encaisser($this->ensureFacture($demande), $data, $request->user()?->id));
 
         return response()->json($this->present($demande->fresh()), Response::HTTP_CREATED);
@@ -388,6 +394,8 @@ class DemandeVisaController extends Controller
             'frais_consulaires' => ['sometimes', 'numeric', 'min:0'],
             'frais_service'     => ['sometimes', 'numeric', 'min:0'],
             'notes'             => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'fournisseur_id'    => ['sometimes', 'nullable', 'integer'],
+            'fournisseur_nom'   => ['sometimes', 'nullable', 'string', 'max:150'],
 
             'demandeurs'                        => [$creating ? 'required' : 'sometimes', 'array', 'min:1', 'max:50'],
             'demandeurs.*.id'                   => ['sometimes', 'nullable', 'integer'],

@@ -31,8 +31,9 @@ class SubscriptionService
     public const NOMS = [
         'trial'      => 'Essai gratuit',
         'starter'    => 'Starter',
-        'standard'   => 'Standard',
+        'standard'   => 'Basic',
         'pro'        => 'Pro',
+        'premium'    => 'Premium',
         'enterprise' => 'Entreprise',
     ];
 
