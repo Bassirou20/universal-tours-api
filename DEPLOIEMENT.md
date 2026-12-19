@@ -288,6 +288,14 @@ Serveur perdu : installer l'API sur un nouveau serveur, remettre dans le `.env` 
 - Une erreur inattendue envoie un e-mail à `PLATFORM_ALERT_EMAIL` (une fois par erreur toutes
   les 30 minutes). Le détail est dans `storage/logs`.
 
+## Démo vidéo
+
+Le site propose « Demander une démo » : l'API envoie un lien personnel par e-mail (30 jours) et sert
+elle-même la vidéo. Le fichier n'est pas dans Git : le déposer dans `storage/demo/hironda-visite.mp4`
+(lisible par `www-data`), ou indiquer un autre chemin avec `DEMO_VIDEO=` dans `.env`. Sans lui, la page
+dit que la vidéo n'est pas disponible et l'erreur est notée dans `storage/logs`. Durée du lien et durée
+annoncée dans l'e-mail : `config/demo.php`.
+
 ## Site (Vercel)
 
 Dans les variables d'environnement du projet Vercel : `VITE_API_BASE_URL=https://api.votre-domaine.com/api`.

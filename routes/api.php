@@ -23,6 +23,7 @@ use App\Http\Controllers\API\VoyageController;
 use App\Http\Controllers\API\ProductionController;
 use App\Http\Controllers\API\VoyageDepartController;
 use App\Http\Controllers\API\AccessRequestController;
+use App\Http\Controllers\API\DemoController;
 use App\Http\Controllers\API\AgencyController;
 use App\Http\Controllers\API\SuperAdminController;
 use App\Http\Controllers\API\SignupController;
@@ -62,6 +63,11 @@ Route::middleware('throttle:5,1')->group(function () {
 
 // Demande d'accès depuis la landing page (rate-limited par IP côté controller)
 Route::post('access-requests', [AccessRequestController::class, 'store']);
+
+// ── Démo vidéo (PUBLIC) : demandée sur le site, ouverte par le lien personnel reçu par e-mail ──
+Route::post('demo', [DemoController::class, 'demander'])->middleware('throttle:5,1,demo');
+Route::get('demo/{token}', [DemoController::class, 'ouvrir'])->middleware('throttle:60,1,demo-page');
+Route::get('demo/{token}/video', [DemoController::class, 'video'])->middleware('throttle:240,1,demo-video');
 
 // ── Auto-inscription d'une nouvelle agence (PUBLIC, rate-limited) ──
 // La création d'agence est strictement limitée (5/min/IP) : c'est l'action
