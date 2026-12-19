@@ -152,7 +152,7 @@ class BillingController extends Controller
         abort_unless($agency instanceof Agency, 403);
 
         $data = $request->validate([
-            'telephone' => 'nullable|string|max:50',
+            'telephone' => ['nullable', 'string', 'max:50', \App\Support\Saisie::TELEPHONE],
             'message'   => 'nullable|string|max:1000',
         ]);
 

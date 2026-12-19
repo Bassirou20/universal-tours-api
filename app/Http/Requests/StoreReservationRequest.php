@@ -28,8 +28,8 @@ class StoreReservationRequest extends FormRequest
             'client' => 'nullable|array',
             'client.nom' => 'required_with:client|string|max:100',
             'client.prenom' => 'nullable|string|max:100',
-            'client.telephone' => 'nullable|string|max:30',
-            'client.email' => 'nullable|email|max:255',
+            'client.telephone' => ['nullable', 'string', 'max:30', \App\Support\Saisie::TELEPHONE],
+            'client.email' => ['nullable', \App\Support\Saisie::EMAIL, 'max:150'],
             'client.pays' => 'nullable|string|max:60',
             'client.adresse' => 'nullable|string|max:255',
 

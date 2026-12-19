@@ -68,7 +68,7 @@ class FournisseursImport implements ToCollection, WithHeadingRow, WithMultipleSh
             }
 
             $val = Validator::make($d, [
-                'nom' => 'required|string|max:255', 'telephone' => 'nullable|string|max:30', 'email' => 'nullable|email|max:255',
+                'nom' => 'required|string|max:255', 'telephone' => ['nullable', 'string', 'max:30', \App\Support\Saisie::TELEPHONE], 'email' => ['nullable', \App\Support\Saisie::EMAIL, 'max:255'],
                 'site_web' => 'nullable|string|max:255', 'description' => 'nullable|string|max:5000',
             ], [
                 'nom.required' => 'Nom manquant.', 'nom.max' => 'Nom trop long.', 'email.email' => "L'email « {$d['email']} » n'est pas valide.",

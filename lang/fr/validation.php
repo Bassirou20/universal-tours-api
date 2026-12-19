@@ -163,7 +163,10 @@ return [
     'url' => "« :attribute » : cette adresse internet n'est pas valide. Exemple : https://www.agence.com.",
     'uuid' => "« :attribute » : cet identifiant n'est pas valide.",
 
-    'custom' => [],
+    // Un champ d'une ligne (« voyageurs.0.telephone ») suit la version avec l'étoile
+    'custom' => array_fill_keys(['telephone', '*.telephone', 'phone'], [
+        'regex' => "Ce numéro de téléphone n'est pas valide. Écrivez seulement des chiffres. Exemple : +221 77 123 45 67.",
+    ]),
 
     // Nom de chaque champ, comme à l'écran. Un champ d'une ligne (« lignes.2.montant ») prend le
     // nom de sa dernière partie, suivi de sa ligne : voir App\Support\ValidateurClair.

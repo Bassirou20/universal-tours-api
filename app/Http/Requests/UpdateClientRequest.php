@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\Saisie;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -20,11 +21,11 @@ class UpdateClientRequest extends FormRequest
             // Email unique dans l'agence (en ignorant le client en cours d'édition).
             'email' => [
                 'nullable',
-                'email',
+                Saisie::EMAIL,
                 'max:150',
                 Rule::unique('clients', 'email')->where('agency_id', tenant_id())->whereNull('deleted_at')->ignore($clientId),
             ],
-            'telephone' => 'nullable|string|max:50',
+            'telephone' => ['nullable', 'string', 'max:50', Saisie::TELEPHONE],
             'adresse' => 'nullable|string|max:255',
             'pays' => 'nullable|string|max:100',
             'notes' => 'nullable|string',
@@ -37,7 +38,7 @@ class UpdateClientRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'email.unique' => 'Cet email est déjà celui d\'un de vos clients.',
+            'email.unique' => "Cette adresse e-mail est déjà celle d'un de vos clients.",
             'date_naissance.before' => 'La date de naissance est dans le futur.',
         ];
     }

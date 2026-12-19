@@ -307,16 +307,16 @@ class SuperAdminController extends Controller
             'status'      => 'nullable|in:trial,active,past_due,suspended,canceled',
 
             // Owner
-            'owner_email'      => 'required|email|unique:users,email',
+            'owner_email'      => ['required', \App\Support\Saisie::EMAIL, 'max:255', 'unique:users,email'],
             'owner_nom'        => 'required|string|max:100',
             'owner_prenom'     => 'required|string|max:100',
             'owner_password'   => ['nullable', 'string', \Illuminate\Validation\Rules\Password::defaults()],
 
             // Contact agence (optionnel)
-            'email_contact'    => 'nullable|email|max:255',
-            'phone'            => 'nullable|string|max:50',
+            'email_contact'    => ['nullable', \App\Support\Saisie::EMAIL, 'max:255'],
+            'phone'            => ['nullable', 'string', 'max:50', \App\Support\Saisie::TELEPHONE],
             'address'          => 'nullable|string|max:1000',
-        ]);
+        ], ['owner_email.unique' => 'Un compte existe déjà avec cette adresse e-mail.']);
 
         $slug = Str::slug($data['name']);
         $baseSlug = $slug;
@@ -368,8 +368,8 @@ class SuperAdminController extends Controller
     {
         $data = $request->validate([
             'name'            => 'sometimes|required|string|max:255',
-            'email_contact'   => 'sometimes|nullable|email|max:255',
-            'phone'           => 'sometimes|nullable|string|max:50',
+            'email_contact'   => ['sometimes', 'nullable', \App\Support\Saisie::EMAIL, 'max:255'],
+            'phone'           => ['sometimes', 'nullable', 'string', 'max:50', \App\Support\Saisie::TELEPHONE],
             'address'         => 'sometimes|nullable|string|max:1000',
             'plan'            => 'sometimes|in:trial,standard,pro,premium,enterprise',
             'status'          => 'sometimes|in:trial,active,past_due,suspended,canceled',

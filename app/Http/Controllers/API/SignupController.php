@@ -51,11 +51,11 @@ class SignupController extends Controller
             // Agence
             'agency_name'    => 'required|string|min:2|max:255',
             'ref_prefix'     => ['nullable', 'string', 'size:3', 'alpha', Rule::unique('agencies', 'ref_prefix')],
-            'phone'          => 'nullable|string|max:50',
+            'phone'          => ['nullable', 'string', 'max:50', \App\Support\Saisie::TELEPHONE],
             'address'        => 'nullable|string|max:1000',
 
             // Owner
-            'owner_email'    => 'required|email|max:255|unique:users,email',
+            'owner_email'    => ['required', \App\Support\Saisie::EMAIL, 'max:255', 'unique:users,email'],
             'owner_prenom'   => 'required|string|max:100',
             'owner_nom'      => 'required|string|max:100',
             'owner_password' => ['required', 'confirmed', Password::defaults()],
@@ -91,7 +91,7 @@ class SignupController extends Controller
             'credential'     => 'required|string|max:4096',
             'agency_name'    => 'required|string|min:2|max:255',
             'ref_prefix'     => ['nullable', 'string', 'size:3', 'alpha', Rule::unique('agencies', 'ref_prefix')],
-            'phone'          => 'nullable|string|max:50',
+            'phone'          => ['nullable', 'string', 'max:50', \App\Support\Saisie::TELEPHONE],
             'address'        => 'nullable|string|max:1000',
             'owner_prenom'   => 'nullable|string|max:100',
             'owner_nom'      => 'nullable|string|max:100',

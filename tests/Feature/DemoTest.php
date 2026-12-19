@@ -123,9 +123,87 @@ class DemoTest extends TestCase
 
         foreach (range(1, 4) as $n) {
             $this->withServerVariables(['REMOTE_ADDR' => "10.99.{$n}." . rand(1, 250)]);
-            $this->demander()->assertStatus($n <= 3 ? 201 : 429);
+            $this->demander(['renvoyer' => true])->assertStatus($n <= 3 ? 201 : 429);
         }
         Mail::assertSent(DemoMail::class, 3);
+    }
+
+    #[Test]
+    public function les_champs_mal_remplis_sont_refuses(): void
+    {
+        Mail::fake();
+        $cas = [
+            ['email', 'awa@gmail'], ['email', 'awa@@gmail.com'], ['email', 'awa..diop@gmail.com'], ['email', 'awa@gmail..com'], ['email', 'awa diop@gmail.com'], ['email', 'awa@gmail.com,'],
+            ['telephone', 'abc'], ['telephone', '12'], ['telephone', '77 123 45 67 bureau'],
+            ['nom', 'A'], ['nom', '12345'], ['societe', 'K'], ['societe', '---'],
+        ];
+        foreach ($cas as $n => [$champ, $valeur]) {
+            $this->withServerVariables(['REMOTE_ADDR' => "10.98.{$n}." . rand(1, 250)]);
+            $this->demander([$champ => $valeur])->assertStatus(422)->assertJsonValidationErrors($champ);
+        }
+        Mail::assertNothingSent();
+    }
+
+    #[Test]
+    public function une_adresse_ne_fait_qu_une_demande_et_peut_redemander_son_lien(): void
+    {
+        Mail::fake();
+        $this->demander()->assertStatus(201);
+        $premier = $this->jetonRecu();
+
+        // Même adresse, écrite autrement : refusée, rien ne part
+        $this->demander(['email' => ' ' . Str::upper($this->email) . ' ', 'nom' => 'Autre Nom'])
+            ->assertStatus(422)->assertJsonPath('code', 'email_deja_utilise')->assertJsonValidationErrors('email');
+        Mail::assertSent(DemoMail::class, 1);
+
+        // Elle redemande son lien : le nouveau remplace l'ancien, la demande reste la même
+        $this->demander(['renvoyer' => true, 'nom' => 'Autre Nom'])->assertStatus(201);
+        $liens = [];
+        Mail::assertSent(DemoMail::class, function (DemoMail $m) use (&$liens) {
+            $liens[] = Str::afterLast($m->url, '/');
+
+            return true;
+        });
+        $dernier = end($liens);
+        $this->assertNotSame($premier, $dernier);
+        $this->getJson("/api/demo/{$dernier}")->assertOk();
+        $this->getJson("/api/demo/{$premier}")->assertStatus(404);
+        $this->assertSame('Awa Ndiaye', AccessRequest::where('email', $this->email)->sole()->nom);
+
+        // Lien expiré : la même adresse en reçoit un autre sans rien demander de plus
+        $this->travel(31)->days();
+        $this->demander()->assertStatus(201);
+        $this->assertSame(1, AccessRequest::where('email', $this->email)->count());
+    }
+
+    #[Test]
+    public function un_renvoi_rate_laisse_l_ancien_lien_marcher(): void
+    {
+        Mail::fake();
+        $this->demander()->assertStatus(201);
+        $jeton = $this->jetonRecu();
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('smtp'));
+        $this->demander(['renvoyer' => true])->assertStatus(502);
+        $this->getJson("/api/demo/{$jeton}")->assertOk();
+    }
+
+    #[Test]
+    public function la_base_refuse_deux_demandes_avec_la_meme_adresse(): void
+    {
+        $ligne = ['type' => AccessRequest::TYPE_DEMO, 'nom' => 'Awa', 'email' => $this->email, 'statut' => AccessRequest::STATUT_PENDING];
+        AccessRequest::create($ligne);
+        $this->expectException(\Illuminate\Database\UniqueConstraintViolationException::class);
+        AccessRequest::create($ligne);
+    }
+
+    #[Test]
+    public function une_seule_demande_d_acces_par_adresse(): void
+    {
+        $corps = ['nom' => 'Prospect', 'email' => $this->email];
+        $this->postJson('/api/access-requests', $corps)->assertStatus(201);
+        $this->postJson('/api/access-requests', ['email' => Str::upper($this->email)] + $corps)->assertStatus(422)->assertJsonPath('code', 'email_deja_utilise');
+        $this->postJson('/api/access-requests', ['email' => 'autre@gmail'] + $corps)->assertStatus(422)->assertJsonValidationErrors('email');
+        $this->assertSame(1, AccessRequest::where('email', $this->email)->count());
     }
 
     #[Test]

@@ -5,6 +5,9 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\AccessRequest;
 use App\Services\NotificationService;
+use App\Support\Saisie;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
@@ -27,26 +30,37 @@ class AccessRequestController extends Controller
         }
 
         $data = $request->validate([
-            'nom'       => ['required', 'string', 'max:120'],
+            'nom'       => ['required', 'string', 'max:120', 'regex:/\pL/u'],
             'prenom'    => ['nullable', 'string', 'max:120'],
-            'email'     => ['required', 'email', 'max:180'],
-            'telephone' => ['nullable', 'string', 'max:30'],
+            'email'     => ['required', Saisie::EMAIL, 'max:180'],
+            'telephone' => ['nullable', 'string', 'max:30', Saisie::TELEPHONE],
             'societe'   => ['nullable', 'string', 'max:180'],
             'message'   => ['nullable', 'string', 'max:2000'],
-        ]);
+        ], ['nom.*' => 'Indiquez votre nom.']);
+
+        // Une seule demande d'accès par adresse
+        $email = strtolower(trim($data['email']));
+        if (AccessRequest::where('type', AccessRequest::TYPE_ACCES)->where('email', $email)->exists()) {
+            return $this->dejaRecue();
+        }
 
         // Enregistrement
-        $req = AccessRequest::create([
-            'nom'        => trim($data['nom']),
-            'prenom'     => isset($data['prenom']) ? trim($data['prenom']) : null,
-            'email'      => strtolower(trim($data['email'])),
-            'telephone'  => $data['telephone'] ?? null,
-            'societe'    => $data['societe'] ?? null,
-            'message'    => $data['message'] ?? null,
-            'statut'     => AccessRequest::STATUT_PENDING,
-            'ip_address' => $ip,
-            'user_agent' => substr((string) $request->userAgent(), 0, 500),
-        ]);
+        try {
+            $req = AccessRequest::create([
+                'type'       => AccessRequest::TYPE_ACCES,
+                'nom'        => trim($data['nom']),
+                'prenom'     => isset($data['prenom']) ? trim($data['prenom']) : null,
+                'email'      => $email,
+                'telephone'  => $data['telephone'] ?? null,
+                'societe'    => $data['societe'] ?? null,
+                'message'    => $data['message'] ?? null,
+                'statut'     => AccessRequest::STATUT_PENDING,
+                'ip_address' => $ip,
+                'user_agent' => substr((string) $request->userAgent(), 0, 500),
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            return $this->dejaRecue(); // deux envois au même instant
+        }
 
         // Incrémente le compteur de rate-limit
         Cache::put($key, $count + 1, now()->addMinutes(10));
@@ -69,5 +83,12 @@ class AccessRequestController extends Controller
             'message' => 'Votre demande a bien été envoyée. Notre équipe vous recontactera rapidement.',
             'id'      => $req->id,
         ], 201);
+    }
+
+    private function dejaRecue(): JsonResponse
+    {
+        $texte = 'Une demande a déjà été envoyée avec cette adresse. Pour la compléter, écrivez-nous sur WhatsApp.';
+
+        return response()->json(['code' => 'email_deja_utilise', 'message' => $texte, 'errors' => ['email' => [$texte]]], 422);
     }
 }

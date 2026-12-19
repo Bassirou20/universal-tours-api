@@ -28,7 +28,7 @@ class EmailClientController extends Controller
     public function envoyer(Request $request, Client $client)
     {
         $data = $request->validate([
-            'email' => ['nullable', 'email:rfc', 'max:190'],
+            'email' => ['nullable', \App\Support\Saisie::EMAIL, 'max:150'],
             'enregistrer' => ['sometimes', 'boolean'],
             'sujet' => ['required', 'string', 'max:150'],
             'message' => ['required', 'string', 'max:8000'],
@@ -46,6 +46,14 @@ class EmailClientController extends Controller
             return response()->json(['message' => "Ce client n'a pas d'adresse e-mail. Saisissez-la pour envoyer le message."], 422);
         }
 
+        // L'adresse gardée sur la fiche ne peut pas être celle d'un autre client : dit avant l'envoi
+        $garder = ! empty($data['email']) && ($data['enregistrer'] ?? false) && $client->email !== $email;
+        if ($garder && ($autre = Client::where('email', $email)->whereKeyNot($client->id)->first())) {
+            $texte = "Cette adresse est déjà celle d'un autre client, " . trim("{$autre->prenom} {$autre->nom}") . ". Décochez l'enregistrement sur la fiche pour envoyer quand même, ou corrigez l'adresse.";
+
+            return response()->json(['message' => $texte, 'errors' => ['email' => [$texte]]], 422);
+        }
+
         $agence = Agency::findOrFail($client->agency_id);
         $pieces = array_map(fn (array $p) => $this->piece($p['type'], (int) $p['id']), $data['pieces'] ?? []);
 
@@ -58,7 +66,7 @@ class EmailClientController extends Controller
             return response()->json(['message' => "L'e-mail n'a pas pu partir. Réessayez dans quelques minutes."], Response::HTTP_SERVICE_UNAVAILABLE);
         }
 
-        if (! empty($data['email']) && ($data['enregistrer'] ?? false) && $client->email !== $email) {
+        if ($garder) {
             $client->update(['email' => $email]);
         }
 

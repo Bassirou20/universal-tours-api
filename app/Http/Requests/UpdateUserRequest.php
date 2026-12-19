@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use App\Support\MotDePasse;
+use App\Support\Saisie;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -39,7 +40,7 @@ class UpdateUserRequest extends FormRequest
             'prenom' => ['sometimes', 'nullable', 'string', 'max:150'],
             'nom' => ['sometimes', 'required', 'string', 'max:150'],
             'telephone' => ['sometimes', ...\App\Models\User::REGLE_TELEPHONE],
-            'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users','email')->ignore($id)],
+            'email' => ['sometimes', 'required', Saisie::EMAIL, 'max:255', Rule::unique('users','email')->ignore($id)],
             // "agent" canonique ; "employee" toléré (legacy) et normalisé côté contrôleur.
             'role' => ['sometimes', 'required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
             'actif' => ['sometimes', Rule::in([0,1,true,false])],
@@ -49,6 +50,6 @@ class UpdateUserRequest extends FormRequest
 
     public function messages(): array
     {
-        return MotDePasse::MESSAGES;
+        return ['email.unique' => 'Un compte existe déjà avec cette adresse e-mail.'] + MotDePasse::MESSAGES;
     }
 }

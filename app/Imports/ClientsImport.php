@@ -45,8 +45,8 @@ class ClientsImport implements ToCollection, WithHeadingRow, WithChunkReading, S
             ];
             $d = array_map(fn ($x) => $x === '' ? null : $x, $d);
             $val = Validator::make($d, [
-                'nom' => 'required|string|max:100', 'prenom' => 'nullable|string|max:100', 'email' => 'nullable|email|max:150',
-                'telephone' => 'nullable|string|max:50', 'adresse' => 'nullable|string|max:255', 'pays' => 'nullable|string|max:100',
+                'nom' => 'required|string|max:100', 'prenom' => 'nullable|string|max:100', 'email' => ['nullable', \App\Support\Saisie::EMAIL, 'max:150'],
+                'telephone' => ['nullable', 'string', 'max:50', \App\Support\Saisie::TELEPHONE], 'adresse' => 'nullable|string|max:255', 'pays' => 'nullable|string|max:100',
             ], ['nom.required' => 'Nom manquant.', 'email.email' => 'Email invalide.']);
             if ($val->fails() || (! $d['email'] && ! $d['telephone'])) {
                 $this->skipped++;

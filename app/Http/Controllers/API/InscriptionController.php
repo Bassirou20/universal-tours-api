@@ -152,7 +152,7 @@ class InscriptionController extends Controller
             'voyageurs.*.id'               => ['nullable', 'integer'],
             'voyageurs.*.nom'              => ['nullable', 'string', 'max:100'],
             'voyageurs.*.prenom'           => ['nullable', 'string', 'max:100'],
-            'voyageurs.*.telephone'        => ['nullable', 'string', 'max:40'],
+            'voyageurs.*.telephone'        => ['nullable', 'string', 'max:40', \App\Support\Saisie::TELEPHONE],
             'voyageurs.*.date_naissance'   => ['nullable', 'date', 'before:today'],
             'voyageurs.*.nationalite'      => ['nullable', 'string', 'max:60'],
             'voyageurs.*.passeport_numero' => ['nullable', 'string', 'max:40'],

@@ -144,6 +144,29 @@ class ClientListeTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function email_and_phone_are_checked_and_never_shared_between_two_clients(): void
+    {
+        $awa = $this->client(['email' => 'awa@x.test', 'telephone' => '+221 77 123 45 67 / 33 800 00 00']);
+        $this->postJson('/api/clients', ['nom' => 'Autre', 'email' => 'AWA@X.TEST'])->assertStatus(422)
+            ->assertJsonPath('errors.email.0', "Cette adresse e-mail est déjà celle d'un de vos clients.");
+        foreach (['awa@x', 'awa@@x.test', 'awa@x..test'] as $faux) {
+            $this->postJson('/api/clients', ['nom' => 'Autre', 'email' => $faux])->assertStatus(422)->assertJsonValidationErrors('email');
+        }
+        $this->postJson('/api/clients', ['nom' => 'Autre', 'telephone' => 'abc'])->assertStatus(422)
+            ->assertJsonPath('errors.telephone.0', "Ce numéro de téléphone n'est pas valide. Écrivez seulement des chiffres. Exemple : +221 77 123 45 67.");
+
+        // Depuis la fenêtre d'envoi d'un message non plus : rien ne part, la fiche ne change pas
+        \Illuminate\Support\Facades\Mail::fake();
+        $moussa = $this->client(['prenom' => 'Moussa', 'nom' => 'Fall']);
+        $corps = ['sujet' => 'Bonjour', 'message' => 'Un message', 'email' => 'awa@x.test'];
+        $this->postJson("/api/clients/{$moussa['id']}/email", $corps + ['enregistrer' => true])->assertStatus(422)->assertJsonValidationErrors('email');
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        $this->assertNull(Client::find($moussa['id'])->email);
+        $this->postJson("/api/clients/{$moussa['id']}/email", $corps)->assertOk();
+        $this->assertNull(Client::find($moussa['id'])->email);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function deletion_is_for_managers_and_never_with_files(): void
     {
         $c = $this->client();

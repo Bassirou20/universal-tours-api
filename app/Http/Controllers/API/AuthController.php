@@ -325,7 +325,7 @@ public function me(Request $request)
         $data = $request->validate([
             'nom'       => 'sometimes|nullable|string|max:100',
             'prenom'    => 'sometimes|nullable|string|max:100',
-            'email'     => 'sometimes|required|email|max:191|unique:users,email,' . $user->id,
+            'email'     => ['sometimes', 'required', \App\Support\Saisie::EMAIL, 'max:191', 'unique:users,email,' . $user->id],
             'telephone' => ['sometimes', ...User::REGLE_TELEPHONE],
             'current_password' => 'nullable|string|max:190',
         ], ['telephone.regex' => "Ce numéro WhatsApp n'est pas valide.", 'email.unique' => 'Cette adresse est déjà utilisée par un autre compte.']);

@@ -222,7 +222,7 @@ class CotationTest extends TestCase
             ->assertJsonPath('calcul.prix_par_pax', 37510);
 
         // Formulaire complet, comme l'écran l'envoie : le journal ne déborde pas
-        $tout = array_merge($this->getJson('/api/agency/me')->json(), ['address' => 'Dakar', 'invoice_footer' => 'Pied', 'legal_mentions' => 'NINEA', 'phone' => '77', 'email_contact' => 'a@b.test',
+        $tout = array_merge($this->getJson('/api/agency/me')->json(), ['address' => 'Dakar', 'invoice_footer' => 'Pied', 'legal_mentions' => 'NINEA', 'phone' => '77 000 00 00', 'email_contact' => 'a@b.test',
             'paiement_mobile' => '1', 'paiement_virement' => '2', 'paiement_especes' => '3', 'paiement_whatsapp' => '4', 'timezone' => 'Europe/Paris', 'currency' => 'EUR', 'language' => 'en', 'primary_color' => '#112233']);
         $tout['cotation_reglages']['conditions'] = 'Acompte';
         $this->patchJson('/api/agency/me', array_intersect_key($tout, array_flip(['name', 'address', 'invoice_footer', 'legal_mentions', 'phone', 'email_contact', 'paiement_mobile', 'paiement_virement',

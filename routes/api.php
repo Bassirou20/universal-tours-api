@@ -61,8 +61,9 @@ Route::middleware('throttle:5,1')->group(function () {
     Route::post('password/reset', [AuthController::class, 'resetPassword']);
 });
 
-// Demande d'accès depuis la landing page (rate-limited par IP côté controller)
-Route::post('access-requests', [AccessRequestController::class, 'store']);
+// Demande d'accès depuis la landing page (3 demandes par 10 min côté controller ; les essais refusés
+// comptent ici, pour qu'on ne puisse pas sonder une liste d'adresses)
+Route::post('access-requests', [AccessRequestController::class, 'store'])->middleware('throttle:10,1,acces');
 
 // ── Démo vidéo (PUBLIC) : demandée sur le site, ouverte par le lien personnel reçu par e-mail ──
 Route::post('demo', [DemoController::class, 'demander'])->middleware('throttle:5,1,demo');

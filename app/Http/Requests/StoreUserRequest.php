@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use App\Support\MotDePasse;
+use App\Support\Saisie;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -37,7 +38,7 @@ class StoreUserRequest extends FormRequest
             'prenom' => ['nullable', 'string', 'max:150'],
             'nom' => ['required', 'string', 'max:150'],
             'telephone' => \App\Models\User::REGLE_TELEPHONE,
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'email' => ['required', Saisie::EMAIL, 'max:255', 'unique:users,email'],
             // "agent" est le rôle canonique ; "employee" reste accepté (legacy
             // frontend) et sera normalisé en "agent" par le contrôleur.
             'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
@@ -50,6 +51,6 @@ class StoreUserRequest extends FormRequest
 
     public function messages(): array
     {
-        return MotDePasse::MESSAGES;
+        return ['email.unique' => 'Un compte existe déjà avec cette adresse e-mail.'] + MotDePasse::MESSAGES;
     }
 }

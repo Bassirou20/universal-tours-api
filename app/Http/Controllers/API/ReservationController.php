@@ -101,38 +101,9 @@ class ReservationController extends Controller
             // récupérer qu'un client de l'agence courante → 404 sinon.
             $client = Client::findOrFail($data['client_id']);
         } elseif (!empty($data['client'])) {
-            // Email unique GLOBALEMENT (choix architectural) :
-            // Un email ne peut exister qu'une seule fois dans tout le système.
-            // Donc avant de créer/firstOrCreate, on vérifie qu'il n'existe pas dans
-            // une AUTRE agence (le Global Scope masque les clients hors agence).
-            if (!empty($data['client']['email'])) {
-                $email = $data['client']['email'];
-
-                // 1. Le client existe-t-il déjà dans MON agence ? → on le réutilise
-                $client = Client::where('email', $email)->first();
-
-                // 2. Sinon, l'email est-il pris dans une AUTRE agence ?
-                if (! $client) {
-                    $emailUsedElsewhere = Client::withoutGlobalScopes()
-                        ->where('email', $email)
-                        ->where('agency_id', '!=', tenant_id())
-                        ->exists();
-
-                    if ($emailUsedElsewhere) {
-                        return response()->json([
-                            'message' => 'Cet email est déjà associé à un client d\'une autre agence. Veuillez utiliser un email différent.',
-                            'errors' => ['client.email' => [
-                                'Cet email est déjà utilisé dans le système.'
-                            ]],
-                        ], 422);
-                    }
-
-                    // 3. Email libre globalement → on crée le client (trait injecte agency_id)
-                    $client = Client::create($data['client']);
-                }
-            } else {
-                $client = Client::create($data['client']);
-            }
+            // Email unique dans l'agence : déjà connu, on reprend sa fiche au lieu d'en créer une seconde
+            $email = $data['client']['email'] ?? null;
+            $client = ($email ? Client::where('email', $email)->first() : null) ?? Client::create($data['client']);
         } else {
             return response()->json([
                 'message' => 'Client requis (client_id ou client).',

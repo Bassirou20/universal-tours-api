@@ -130,12 +130,12 @@ class FournisseurController extends Controller
         $validatedData = $request->validate([
             'nom' => 'required|string|max:255',
             // Email facultatif, unique seulement dans l'agence
-            'email' => ['nullable', 'email', 'max:255', \Illuminate\Validation\Rule::unique('fournisseurs', 'email')->where('agency_id', tenant_id())],
-            'telephone' => 'nullable|string|max:30',
+            'email' => ['nullable', \App\Support\Saisie::EMAIL, 'max:255', \Illuminate\Validation\Rule::unique('fournisseurs', 'email')->where('agency_id', tenant_id())],
+            'telephone' => ['nullable', 'string', 'max:30', \App\Support\Saisie::TELEPHONE],
             'site_web' => 'nullable|string|max:255',
             'description' => 'nullable|string',
             'type' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Fournisseur::TYPES))],
-        ]);
+        ], ['email.unique' => "Cette adresse e-mail est déjà celle d'un de vos fournisseurs."]);
 
         // Création du fournisseur
         $fournisseur = Fournisseur::create($validatedData);
@@ -171,12 +171,12 @@ class FournisseurController extends Controller
         // Validation des données entrées
         $validatedData = $request->validate([
             'nom' => 'required|string|max:255',
-            'email' => ['nullable', 'email', 'max:255', \Illuminate\Validation\Rule::unique('fournisseurs', 'email')->where('agency_id', tenant_id())->ignore($fournisseur->id)],
-            'telephone' => 'nullable|string|max:30',
+            'email' => ['nullable', \App\Support\Saisie::EMAIL, 'max:255', \Illuminate\Validation\Rule::unique('fournisseurs', 'email')->where('agency_id', tenant_id())->ignore($fournisseur->id)],
+            'telephone' => ['nullable', 'string', 'max:30', \App\Support\Saisie::TELEPHONE],
             'site_web' => 'nullable|string|max:255',
             'description' => 'nullable|string',
             'type' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Fournisseur::TYPES))],
-        ]);
+        ], ['email.unique' => "Cette adresse e-mail est déjà celle d'un de vos fournisseurs."]);
 
         // Mise à jour du fournisseur
         $fournisseur->update($validatedData);
