@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\API;
 
+use App\Support\Coffre;
 use App\Support\Createur;
 use App\Http\Controllers\Controller;
 use App\Models\Inscription;
@@ -26,7 +27,7 @@ class InscriptionController extends Controller
             $base->where(fn ($w) => $w->where('reference', 'like', $like)
                 ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('telephone', 'like', $like)
                     ->orWhereRaw("CONCAT(COALESCE(prenom,''),' ',COALESCE(nom,'')) like ?", [$like]))
-                ->orWhereHas('voyageurs', fn ($v) => $v->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('passeport_numero', 'like', $like))
+                ->orWhereHas('voyageurs', fn ($v) => $v->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('passeport_index', Coffre::empreinte($request->get('search'))))
                 ->orWhereHas('depart.voyage', fn ($v) => $v->where('nom', 'like', $like)));
         }
         $impayee = fn ($q) => $q->where('montant_du', '>', 0)->whereRaw('montant_du > ' . Inscription::SQL_PAYE . ' + 0.5');

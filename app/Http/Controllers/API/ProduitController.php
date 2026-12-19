@@ -92,7 +92,7 @@ class ProduitController extends Controller
 
     public function import(Request $request)
     {
-        $request->validate(['excel' => 'required|file|mimes:xlsx,csv,xls']);
+        $request->validate(['excel' => 'required|file|mimes:xlsx,csv,xls|max:5120'], ['excel.max' => 'Le fichier ne doit pas dépasser 5 Mo.']);
         Excel::import(new ProduitsImport, $request->file('excel'));
         return response()->json(['message' => 'Import terminé']);
     }

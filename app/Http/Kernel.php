@@ -39,6 +39,7 @@ class Kernel extends HttpKernel
      * @var array<int, class-string>
      */
     protected $middlewarePriority = [
+        \App\Http\Middleware\LireCookieConnexion::class,
         \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
         \Illuminate\Cookie\Middleware\EncryptCookies::class,
         \Illuminate\Session\Middleware\StartSession::class,
@@ -49,6 +50,7 @@ class Kernel extends HttpKernel
         \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
         // ⬇️ tenant AVANT le binding : sécurise le route-model binding multi-tenant.
         \App\Http\Middleware\SetTenantContext::class,
+        \App\Http\Middleware\MotDePasseProvisoire::class,
         \Illuminate\Routing\Middleware\SubstituteBindings::class,
         \App\Http\Middleware\EnsureSubscriptionActive::class,
         \App\Http\Middleware\EnsureEmailVerified::class,
@@ -75,6 +77,8 @@ class Kernel extends HttpKernel
 
         'api' => [
             // \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
+            // Le cookie de connexion devient un jeton avant toute reconnaissance de la personne
+            \App\Http\Middleware\LireCookieConnexion::class,
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api',
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ],
@@ -107,6 +111,12 @@ class Kernel extends HttpKernel
 
          // Multi-tenancy : définit l'agence courante après auth:sanctum
          'tenant' => \App\Http\Middleware\SetTenantContext::class,
+
+         // Mot de passe provisoire : à remplacer avant d'ouvrir les données
+         'mdp.definitif' => \App\Http\Middleware\MotDePasseProvisoire::class,
+
+         // Exports : qui a téléchargé quelle liste
+         'journal' => \App\Http\Middleware\Journaliser::class,
 
          // Abonnement : bloque les mutations quand l'essai gratuit est expiré
          'subscription' => \App\Http\Middleware\EnsureSubscriptionActive::class,

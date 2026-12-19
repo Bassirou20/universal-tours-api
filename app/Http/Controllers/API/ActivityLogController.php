@@ -28,7 +28,8 @@ class ActivityLogController extends Controller
         }
 
         if ($action = $request->get('action')) {
-            $q->where('action', $action);
+            // « Connexions » montre aussi les essais refusés ; « Téléchargements », les pièces ouvertes
+            $q->whereIn('action', ['login' => ['login', 'login_echec'], 'export' => ['export', 'document_ouvert']][$action] ?? [$action]);
         }
 
         if ($modelType = $request->get('model_type')) {

@@ -25,6 +25,7 @@ class AlerteErreur
         $texte = implode("\n", [
             'Erreur sur ' . config('app.url') . ' le ' . now()->format('d/m/Y H:i'),
             '',
+            'Code montré à l\'utilisateur : ' . ErreurClaire::reference($e),
             get_class($e) . ' : ' . mb_substr($e->getMessage(), 0, 500),
             $e->getFile() . ':' . $e->getLine(),
             'Adresse : ' . (request()?->method() ?? '') . ' ' . (request()?->path() ?? 'commande'),

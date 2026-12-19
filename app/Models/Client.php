@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\Confidentiel;
 use App\Traits\BelongsToAgency;
 use App\Traits\GardeLeCreateur;
 use App\Traits\LogsActivity;
@@ -19,7 +20,9 @@ class Client extends Model
         'date_naissance', 'passeport_numero', 'passeport_expiration',
     ];
 
-    protected $casts = ['date_naissance' => 'date:Y-m-d', 'passeport_expiration' => 'date:Y-m-d'];
+    protected $hidden = ['passeport_index'];
+
+    protected $casts = ['passeport_numero' => Confidentiel::class, 'date_naissance' => 'date:Y-m-d', 'passeport_expiration' => 'date:Y-m-d'];
 
     public function reservations()
     {

@@ -95,8 +95,8 @@ class PropositionPubliqueController extends Controller
         $somme = number_format((float) $reponse->montant, 0, ',', ' ') . ' XOF' . ($reponse->formule_nom ? ", formule {$reponse->formule_nom}" : '');
         ActivityLog::record('proposition_acceptee', "Proposition {$c->reference} acceptée en ligne par {$reponse->nom} ({$somme})", $c);
         NotificationService::notifyAll(
-            type: 'proposition_acceptee', title: "Proposition acceptée, {$c->reference}",
-            body: "{$reponse->nom} accepte « {$c->titre} » : {$somme}. Créez son inscription.",
+            type: 'proposition_acceptee', title: "Proposition acceptée : {$reponse->nom}",
+            body: "{$reponse->nom} accepte « {$c->titre} » pour {$somme}. Il reste à créer son inscription depuis la cotation {$c->reference}.",
             url: "/cotations/{$c->id}", data: ['cotation_id' => $c->id], agencyId: $lien->agency_id,
         );
 
@@ -123,8 +123,8 @@ class PropositionPubliqueController extends Controller
         TachesAuto::question($c, $q);
         ActivityLog::record('proposition_question', "Question du client sur la proposition {$c->reference}", $c);
         NotificationService::notifyAll(
-            type: 'proposition_question', title: "Question sur la proposition {$c->reference}",
-            body: $q->nom . ' : ' . mb_strimwidth($q->message, 0, 160, '…'),
+            type: 'proposition_question', title: "Question de {$q->nom}",
+            body: NotificationService::phrases('« ' . mb_strimwidth($q->message, 0, 160, '…') . ' »', "Sur la proposition {$c->reference}, « {$c->titre} »", 'Répondez par téléphone, WhatsApp ou e-mail'),
             url: "/cotations/{$c->id}", data: ['cotation_id' => $c->id], agencyId: $lien->agency_id,
         );
 

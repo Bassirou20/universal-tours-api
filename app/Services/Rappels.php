@@ -479,6 +479,26 @@ class Rappels
         return implode(', ', $parts);
     }
 
+    /**
+     * Titre et texte de la notification : ce qu'il y a à régler, et pour qui.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function annonce(array $urgents): array
+    {
+        $urgents = array_filter($urgents);
+        $items = array_merge(...array_values($urgents));
+        $n = count($items);
+        $qui = collect($items)->map(fn (array $i) => ($i['client'] ?? null) ?: ($i['detail'] ?? null))->filter()->unique()->values();
+        $noms = $qui->take(3)->join(', ', ' et ') . ($qui->count() > 3 ? ' et ' . ($qui->count() - 3) . ' de plus' : '');
+        $seul = $n === 1 && ($items[0]['client'] ?? null) && ($items[0]['detail'] ?? null) ? "{$noms}, {$items[0]['detail']}" : $noms;
+        $resume = self::resume($urgents);
+
+        return count($urgents) === 1
+            ? [$resume, NotificationService::phrases($seul, 'Ouvrez la page Rappels pour vous en occuper')]
+            : ["{$n} rappels à traiter", NotificationService::phrases($resume, $noms ? "Pour {$noms}" : null)];
+    }
+
     /** Clés triées des éléments : la notification ne repart que s'il en apparaît de nouvelles. */
     public static function cles(array $items): array
     {

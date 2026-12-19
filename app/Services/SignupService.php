@@ -84,6 +84,7 @@ class SignupService
                 'email_verification_token' => $verificationToken,
                 // email_verified_at reste null jusqu'au clic dans l'email
             ]);
+            $user->forceFill(['email_verification_envoye_le' => now()])->save();
 
             // 5bis. Inscription avec Google : compte relié, email déjà confirmé par Google
             if (! empty($data['google_id'])) {
@@ -139,6 +140,11 @@ class SignupService
         $user = User::where('email_verification_token', $token)->first();
 
         if (! $user) {
+            return null;
+        }
+
+        // Un lien oublié dans une boîte mail ne confirme plus rien au bout d'une semaine
+        if (! $user->email_verified_at && ! $user->email_verification_envoye_le?->gt(now()->subDays(7))) {
             return null;
         }
 

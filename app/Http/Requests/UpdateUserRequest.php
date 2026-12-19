@@ -4,7 +4,9 @@ namespace App\Http\Requests;
 
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
+use App\Support\MotDePasse;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class UpdateUserRequest extends FormRequest
 {
@@ -41,7 +43,12 @@ class UpdateUserRequest extends FormRequest
             // "agent" canonique ; "employee" toléré (legacy) et normalisé côté contrôleur.
             'role' => ['sometimes', 'required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
             'actif' => ['sometimes', Rule::in([0,1,true,false])],
-            'password' => ['sometimes','nullable','string','min:8'],
+            'password' => ['sometimes','nullable','string', Password::defaults()],
         ];
+    }
+
+    public function messages(): array
+    {
+        return MotDePasse::MESSAGES;
     }
 }

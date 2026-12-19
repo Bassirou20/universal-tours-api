@@ -4,7 +4,9 @@ namespace App\Http\Requests;
 
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
+use App\Support\MotDePasse;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class StoreUserRequest extends FormRequest
 {
@@ -41,8 +43,13 @@ class StoreUserRequest extends FormRequest
             'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
             'actif' => ['nullable', Rule::in([0,1,true,false])],
             // Facultatif : sans mot de passe, un mot de passe provisoire est créé et montré une fois
-            'password' => ['nullable','string','min:8'],
+            'password' => ['nullable','string', Password::defaults()],
             'must_change_password' => ['sometimes', 'boolean'],
         ];
+    }
+
+    public function messages(): array
+    {
+        return MotDePasse::MESSAGES;
     }
 }

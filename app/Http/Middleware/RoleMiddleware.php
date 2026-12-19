@@ -13,11 +13,11 @@ class RoleMiddleware
     $user = $request->user();
 
     if (!$user) {
-        return response()->json(['message' => 'Non authentifié.'], 401);
+        return response()->json(['message' => \App\Support\ErreurClaire::message(401)], 401);
     }
 
     if (!in_array($user->role, $roles)) {
-        return response()->json(['message' => 'Accès refusé. Droits insuffisants.'], 403);
+        return response()->json(['message' => \App\Support\ErreurClaire::message(403)], 403);
     }
 
     return $next($request);

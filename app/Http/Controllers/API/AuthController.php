@@ -4,9 +4,14 @@ namespace App\Http\Controllers\API;
 
 use App\Exceptions\GoogleIdentiteInvalide;
 use App\Http\Controllers\Controller;
+use App\Mail\AlerteSecuriteMail;
 use App\Models\ActivityLog;
 use App\Models\User;
+use App\Services\Connexions;
+use App\Services\DoubleVerification;
 use App\Services\GoogleIdentite;
+use App\Support\CookieConnexion;
+use App\Support\MotDePasse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -17,6 +22,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password as RegleMotDePasse;
 
 class AuthController extends Controller
 {
@@ -42,9 +48,15 @@ class AuthController extends Controller
 
     $user = User::whereRaw('lower(email) = ?', [Str::lower(trim((string) $request->email))])->first();
 
-    if (!$user || !Hash::check($request->password, $user->password)) {
+    // Sans compte, on vérifie quand même un mot de passe factice : la durée de la réponse
+    // ne dit pas si l'adresse existe
+    $juste = $user ? Hash::check($request->password, $user->password) : (bool) (Hash::make($request->password) && false);
+    if (! $juste) {
         RateLimiter::hit($cle, 15 * 60);
         RateLimiter::hit($cleIp, 15 * 60);
+        if ($user) {
+            ActivityLog::record('login_echec', "Mot de passe refusé pour {$user->prenom} {$user->nom}", null, null, $user);
+        }
 
         return response()->json(['message' => 'Identifiants incorrects.'], 401);
     }
@@ -100,6 +112,14 @@ class AuthController extends Controller
             return response()->json(['message' => 'Compte désactivé.'], 403);
         }
 
+        // Adresse jamais confirmée, ou mot de passe provisoire : quelqu'un d'autre a pu choisir ou
+        // connaître ce mot de passe. La personne qui prouve avoir l'adresse repart d'un compte à elle.
+        if (! $user->email_verified_at || $user->must_change_password) {
+            $user->forceFill(['password' => Hash::make(Str::password(40)), 'must_change_password' => false]);
+            Connexions::couper($user);
+            DoubleVerification::retirer($user);
+        }
+
         // Google a confirmé l'adresse : compte relié, email tenu pour vérifié
         $user->forceFill([
             'google_id'         => $id['sub'],
@@ -110,31 +130,46 @@ class AuthController extends Controller
         return $this->ouvrirSession($request, $user, 'Google');
     }
 
-    /** Crée le jeton de session et renvoie la réponse de connexion (mot de passe ou Google). */
+    /** Réponse de connexion, ou demande du code quand la double vérification est active. */
     private function ouvrirSession(Request $request, User $user, ?string $via = null)
     {
-        // Token "nommé" selon le device détecté (utile pour la liste sessions)
-        $ua = (string) $request->userAgent();
-        $tokenName = self::guessDeviceName($ua);
-        $newToken = $user->createToken($tokenName, ['*'], self::finConnexion());
-        $token = $newToken->plainTextToken;
+        if (DoubleVerification::active($user)) {
+            return response()->json(['double' => true, 'defi' => DoubleVerification::defi($user, $via),
+                'message' => 'Saisissez le code de votre application.']);
+        }
 
-        // Stocke user_agent + ip sur le token pour les sessions actives
-        $newToken->accessToken->forceFill([
-            'user_agent' => substr($ua, 0, 500),
-            'ip_address' => $request->ip(),
-        ])->save();
+        return $this->connecter($request, $user, $via);
+    }
 
-        // Track de la dernière connexion (Phase 1 amélioration users)
-        $user->forceFill(['last_login_at' => now()])->save();
+    /** POST /login/double : le code de l'application (ou un code de secours) termine la connexion. */
+    public function loginDouble(Request $request)
+    {
+        $data = $request->validate(['defi' => 'required|string|max:4096', 'code' => 'required|string|max:30'],
+            ['code.required' => 'Saisissez le code à 6 chiffres.']);
+        $lu = DoubleVerification::lireDefi($data['defi']);
+        if (! $lu) {
+            return response()->json(['code' => 'defi_expire', 'message' => 'Cette connexion a expiré. Recommencez avec votre mot de passe.'], 410);
+        }
+        [$user, $via] = $lu;
+        $cle = 'double:' . $user->id;
+        if (RateLimiter::tooManyAttempts($cle, 5)) {
+            return response()->json(['message' => "Trop d'essais. Réessayez dans " . max(1, (int) ceil(RateLimiter::availableIn($cle) / 60)) . ' minute(s).'], 429);
+        }
+        if (! DoubleVerification::verifier($user, $data['code'])) {
+            RateLimiter::hit($cle, 15 * 60);
+            ActivityLog::record('login_echec', "Code de connexion refusé pour {$user->prenom} {$user->nom}", null, null, $user);
 
-        // Passe $user explicitement car Auth::user() n'est pas défini avant la fin
-        // du login (token Sanctum non encore résolu côté requête).
-        ActivityLog::record('login', "Connexion de {$user->prenom} {$user->nom}" . ($via ? " (via {$via})" : ''), null, null, $user);
+            return response()->json(['message' => "Ce code n'est pas le bon, ou il a déjà servi."], 422);
+        }
+        RateLimiter::clear($cle);
 
-        return response()->json([
+        return $this->connecter($request, $user, $via);
+    }
+
+    private function connecter(Request $request, User $user, ?string $via)
+    {
+        return Connexions::ouvrir($request, $user, [
             'message' => $user->role === 'admin' ? 'Bienvenue Administrateur !' : 'Bienvenue !',
-            'token' => $token,
             'user' => [
                 'id' => $user->id,
                 'nom' => $user->nom,
@@ -147,12 +182,12 @@ class AuthController extends Controller
                 // Sans elle, la photo de profil disparaissait à chaque reconnexion
                 'photo_url' => $user->photo_url,
             ],
-        ]);
+        ], $via);
     }
 
 public function me(Request $request)
 {
-    return response()->json($request->user());
+    return response()->json($request->user()->toArray() + ['double_verification' => DoubleVerification::active($request->user())]);
 }
 
     /**
@@ -172,10 +207,8 @@ public function me(Request $request)
             ]);
         }
 
-        // (Re)génère un token si absent
-        if (empty($user->email_verification_token)) {
-            $user->forceFill(['email_verification_token' => Str::random(48)])->save();
-        }
+        // Un lien neuf à chaque demande : les précédents ne marchent plus
+        $user->forceFill(['email_verification_token' => Str::random(48), 'email_verification_envoye_le' => now()])->save();
 
         try {
             Mail::to($user->email)->send(
@@ -204,28 +237,20 @@ public function me(Request $request)
 
         $user->currentAccessToken()->delete();
 
-        return response()->json(['message' => 'Déconnexion réussie.']);
+        return response()->json(['message' => 'Déconnexion réussie.'])->withCookie(CookieConnexion::retirer($request));
     }
 
     // Renouveler le token (si nécessaire)
     public function refresh(Request $request)
     {
         // La connexion est remplacée, pas multipliée
-        $user = $request->user();
-        $ancien = $user->currentAccessToken();
-        $neuf = $user->createToken($ancien?->name ?? 'API Token', ['*'], self::finConnexion());
-        $neuf->accessToken->forceFill(['user_agent' => $ancien?->user_agent, 'ip_address' => $request->ip()])->save();
-        $ancien?->delete();
-
-        return response()->json(['token' => $neuf->plainTextToken]);
+        return Connexions::renouveler($request);
     }
 
-    /** Une connexion dure au plus `sanctum.expiration` minutes (30 jours par défaut). */
-    private static function finConnexion(): ?\DateTimeInterface
+    /** POST /session/cookie : la connexion gardée par le navigateur passe dans le cookie protégé. */
+    public function versCookie(Request $request)
     {
-        $min = config('sanctum.expiration');
-
-        return $min ? now()->addMinutes((int) $min) : null;
+        return Connexions::versCookie($request, $request->user()->currentAccessToken());
     }
 
     // Envoyer le lien de réinitialisation
@@ -247,16 +272,17 @@ public function me(Request $request)
         $request->validate([
             'email'                 => 'required|email',
             'token'                 => 'required|string',
-            'password'              => 'required|string|min:6|confirmed',
+            'password'              => ['required', 'string', 'confirmed', RegleMotDePasse::defaults()],
             'password_confirmation' => 'required|string',
-        ]);
+        ], MotDePasse::MESSAGES);
 
         // Password::reset() vérifie que le token correspond à l'email en BD et qu'il n'a pas expiré
         $nouveau = function (User $user, string $password) {
             // Le mot de passe vient d'être choisi par l'utilisateur lui-même : plus rien à changer
             $user->forceFill(['password' => Hash::make($password), 'must_change_password' => false])->save();
-            // Révoquer tous les tokens Sanctum existants pour forcer une reconnexion
-            $user->tokens()->delete();
+            // Toutes les connexions ouvertes s'arrêtent, et la personne est prévenue
+            Connexions::couper($user);
+            AlerteSecuriteMail::motDePasse($user);
         };
         $champs = $request->only('email', 'password', 'password_confirmation', 'token');
         $status = Password::reset($champs, $nouveau);
@@ -272,6 +298,17 @@ public function me(Request $request)
         }
 
         return response()->json(['message' => 'Mot de passe réinitialisé avec succès.']);
+    }
+
+    private function envoyerConfirmation(User $user): void
+    {
+        defer(function () use ($user) {
+            try {
+                Mail::to($user->email)->send(new \App\Mail\ConfirmationAdresseMail($user, (string) $user->email_verification_token));
+            } catch (\Throwable $e) {
+                Log::warning('Confirmation de la nouvelle adresse non envoyée', ['user_id' => $user->id, 'erreur' => $e->getMessage()]);
+            }
+        });
     }
 
     /**
@@ -290,9 +327,26 @@ public function me(Request $request)
             'prenom'    => 'sometimes|nullable|string|max:100',
             'email'     => 'sometimes|required|email|max:191|unique:users,email,' . $user->id,
             'telephone' => ['sometimes', ...User::REGLE_TELEPHONE],
-        ], ['telephone.regex' => "Ce numéro WhatsApp n'est pas valide."]);
+            'current_password' => 'nullable|string|max:190',
+        ], ['telephone.regex' => "Ce numéro WhatsApp n'est pas valide.", 'email.unique' => 'Cette adresse est déjà utilisée par un autre compte.']);
 
-        $user->fill($data)->save();
+        // Changer d'adresse, c'est changer la clé du compte : mot de passe demandé, nouvelle
+        // adresse à confirmer, ancienne adresse prévenue
+        $ancienne = $user->email;
+        $change = isset($data['email']) && Str::lower($data['email']) !== Str::lower($ancienne);
+        if ($change) {
+            MotDePasse::confirmer($user, $data['current_password'] ?? null);
+        }
+        unset($data['current_password']);
+        $user->fill($data);
+        if ($change) {
+            $user->forceFill(['email_verified_at' => null, 'google_id' => null, 'email_verification_token' => Str::random(48), 'email_verification_envoye_le' => now()]);
+        }
+        $user->save();
+        if ($change) {
+            AlerteSecuriteMail::adresse($user, $ancienne);
+            $this->envoyerConfirmation($user);
+        }
 
         ActivityLog::record(
             'profile_update',
@@ -300,7 +354,8 @@ public function me(Request $request)
         );
 
         return response()->json([
-            'message' => 'Profil mis à jour avec succès.',
+            'message' => $change ? "Profil enregistré. Confirmez votre nouvelle adresse avec le lien envoyé à {$user->email}." : 'Profil mis à jour avec succès.',
+            'email_a_confirmer' => $change,
             'user' => [
                 'id'     => $user->id,
                 'nom'    => $user->nom,
@@ -378,24 +433,16 @@ public function me(Request $request)
     {
         $request->validate([
             'current_password'      => 'required|string',
-            'password'              => 'required|string|min:8|confirmed',
+            'password'              => ['required', 'string', 'confirmed', RegleMotDePasse::defaults()],
             'password_confirmation' => 'required|string',
-        ], [
-            'password.min'       => 'Le nouveau mot de passe doit faire au moins 8 caractères.',
-            'password.confirmed' => 'La confirmation ne correspond pas au nouveau mot de passe.',
-        ]);
+        ], MotDePasse::MESSAGES);
 
         $user = $request->user();
         if (!$user) {
             return response()->json(['message' => 'Non authentifié.'], 401);
         }
 
-        // Vérifier l'ancien mot de passe
-        if (!Hash::check($request->input('current_password'), $user->password)) {
-            return response()->json([
-                'message' => 'Le mot de passe actuel est incorrect.',
-            ], 422);
-        }
+        MotDePasse::confirmer($user, $request->input('current_password'));
 
         // Empêcher de réutiliser le même mot de passe
         if (Hash::check($request->input('password'), $user->password)) {
@@ -417,6 +464,7 @@ public function me(Request $request)
             $user->tokens()->where('id', '!=', $currentTokenId)->delete();
         }
 
+        AlerteSecuriteMail::motDePasse($user);
         ActivityLog::record(
             'password_change',
             "Changement de mot de passe par {$user->prenom} {$user->nom}"
@@ -447,7 +495,7 @@ public function me(Request $request)
                     'last_used_at' => $t->last_used_at,
                     'created_at'   => $t->created_at,
                     'is_current'   => $t->id === $currentTokenId,
-                    'device'       => self::guessDeviceName((string) $t->user_agent),
+                    'device'       => Connexions::appareil((string) $t->user_agent),
                 ];
             });
 
@@ -492,29 +540,5 @@ public function me(Request $request)
             'message' => "{$deleted} session(s) révoquée(s).",
             'revoked' => $deleted,
         ]);
-    }
-
-    /**
-     * Devine un nom lisible à partir du user agent (ex: "Chrome sur Windows").
-     */
-    protected static function guessDeviceName(string $ua): string
-    {
-        if ($ua === '') return 'Appareil inconnu';
-
-        $browser = 'Navigateur';
-        if (preg_match('/Edg\//i', $ua))            $browser = 'Edge';
-        elseif (preg_match('/OPR\/|Opera/i', $ua))  $browser = 'Opera';
-        elseif (preg_match('/Firefox\//i', $ua))    $browser = 'Firefox';
-        elseif (preg_match('/Chrome\//i', $ua))     $browser = 'Chrome';
-        elseif (preg_match('/Safari\//i', $ua))     $browser = 'Safari';
-
-        $os = 'OS inconnu';
-        if (preg_match('/Windows NT/i', $ua))       $os = 'Windows';
-        elseif (preg_match('/Mac OS X|Macintosh/i', $ua)) $os = 'macOS';
-        elseif (preg_match('/Android/i', $ua))      $os = 'Android';
-        elseif (preg_match('/iPhone|iPad|iOS/i', $ua)) $os = 'iOS';
-        elseif (preg_match('/Linux/i', $ua))        $os = 'Linux';
-
-        return "{$browser} sur {$os}";
     }
 }

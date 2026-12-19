@@ -1,0 +1,11 @@
+# GitHub propose lui-même la mise à jour des briques du projet, les failles de sécurité d'abord.
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      corrections:
+        update-types: [minor, patch]

@@ -7,7 +7,11 @@ use App\Models\ActivityLog;
 use App\Models\Agency;
 use App\Models\Notification;
 use App\Models\SubscriptionPayment;
+use App\Mail\AlerteSecuriteMail;
 use App\Models\User;
+use App\Services\Connexions;
+use App\Support\Csv;
+use App\Support\MotDePasse;
 use App\Services\NotificationService;
 use App\Services\SubscriptionService;
 use Illuminate\Database\Eloquent\Builder;
@@ -257,7 +261,7 @@ class SuperAdminController extends Controller
 
             foreach ($agencies as $a) {
                 $owner = $a->owner;
-                fputcsv($out, [
+                fputcsv($out, Csv::ligne([
                     $a->id,
                     $a->name,
                     $a->ref_prefix,
@@ -280,7 +284,7 @@ class SuperAdminController extends Controller
                     collect($a->alertes)->pluck('label')->implode(' | '),
                     optional($a->created_at)->format('Y-m-d H:i'),
                     optional($a->deleted_at)->format('Y-m-d H:i'),
-                ], ';');
+                ]), ';');
             }
 
             fclose($out);
@@ -306,7 +310,7 @@ class SuperAdminController extends Controller
             'owner_email'      => 'required|email|unique:users,email',
             'owner_nom'        => 'required|string|max:100',
             'owner_prenom'     => 'required|string|max:100',
-            'owner_password'   => 'nullable|string|min:6',
+            'owner_password'   => ['nullable', 'string', \Illuminate\Validation\Rules\Password::defaults()],
 
             // Contact agence (optionnel)
             'email_contact'    => 'nullable|email|max:255',
@@ -333,7 +337,7 @@ class SuperAdminController extends Controller
             'trial_ends_at' => now()->addDays((int) config('billing.trial_days', 20)),
         ]);
 
-        $password = $data['owner_password'] ?? Str::random(12);
+        $password = $data['owner_password'] ?? MotDePasse::provisoire();
         $owner = User::create([
             'agency_id' => $agency->id,
             'nom'       => $data['owner_nom'],
@@ -533,11 +537,13 @@ class SuperAdminController extends Controller
             ], 422);
         }
 
-        $password = Str::random(12);
+        $password = MotDePasse::provisoire();
         $owner->update([
             'password'             => Hash::make($password),
             'must_change_password' => true,
         ]);
+        Connexions::couper($owner);
+        AlerteSecuriteMail::motDePasse($owner);
 
         return response()->json([
             'message'       => "Mot de passe réinitialisé pour {$owner->prenom} {$owner->nom}.",

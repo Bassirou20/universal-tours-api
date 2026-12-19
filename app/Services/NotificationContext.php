@@ -60,6 +60,10 @@ class NotificationContext
             default                                                         => [],
         };
 
+        if (! empty($ctx['etat']['message'])) {
+            $ctx['etat']['message'] = mb_strtoupper(mb_substr($ctx['etat']['message'], 0, 1)) . mb_substr($ctx['etat']['message'], 1);
+        }
+
         return array_merge([
             'etat' => null, 'introuvable' => false, 'client' => null, 'sections' => [],
             'liste' => null, 'facture' => null, 'liens' => $n->url ? [['label' => 'Ouvrir', 'url' => $n->url]] : [],

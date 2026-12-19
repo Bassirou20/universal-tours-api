@@ -33,10 +33,13 @@ class UserResourceContractTest extends TestCase
         'created_at', 'updated_at',
         // Adresse publique de la photo de profil (le chemin interne photo_path reste caché)
         'photo_url',
+        // Protégé par un code après le mot de passe (oui ou non, jamais le secret)
+        'double_verification',
     ];
 
     /** Champs sensibles qui ne doivent JAMAIS apparaître. */
-    private const USER_FORBIDDEN = ['password', 'remember_token', 'email_verification_token', 'photo_path'];
+    private const USER_FORBIDDEN = ['password', 'remember_token', 'email_verification_token', 'photo_path',
+        'double_secret', 'double_codes', 'double_dernier_pas', 'appareils'];
 
     protected function setUp(): void
     {

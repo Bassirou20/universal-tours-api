@@ -35,8 +35,12 @@ class ScanPlacesVoyages extends Command
             foreach ($retard as $i) {
                 NotificationService::notifyAll(
                     type:  'inscription_sans_acompte',
-                    title: "Place sans acompte, {$i->reference}",
-                    body:  implode(', ', array_filter([$i->client ? trim("{$i->client->prenom} {$i->client->nom}") : null, $i->intitule(), "{$i->nb_places} place" . ($i->nb_places > 1 ? 's' : '')])),
+                    title: 'Aucun acompte reçu : ' . NotificationService::nom($i->client),
+                    body:  NotificationService::phrases(
+                        implode(', ', array_filter([$i->intitule(), NotificationService::pluriel((int) $i->nb_places, 'place')])),
+                        "L'acompte était attendu avant le " . $i->place_gardee_jusqu_au->format('d/m/Y à H:i'),
+                        'Relancez le client, ou annulez son inscription pour libérer ' . ($i->nb_places > 1 ? 'les places' : 'la place'),
+                    ),
                     url:   "/inscriptions/{$i->id}",
                     data:  ['inscription_id' => $i->id],
                 );

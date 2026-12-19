@@ -151,8 +151,12 @@ class VoyageDepartController extends Controller
         $n = $depart->inscriptions()->where('statut', '!=', Inscription::ANNULEE)->count();
         NotificationService::notifyAll(
             type:  'depart_annule',
-            title: "Départ annulé, {$depart->voyage?->nom}",
-            body:  'Prévu le ' . $depart->date_depart->format('d/m/Y') . ($n ? ", {$n} inscription" . ($n > 1 ? 's' : '') . ' à traiter' : ''),
+            title: "Départ annulé : {$depart->voyage?->nom}",
+            body:  NotificationService::phrases(
+                'Il était prévu le ' . $depart->date_depart->format('d/m/Y'),
+                $depart->motif_annulation ? "Motif : {$depart->motif_annulation}" : null,
+                $n ? NotificationService::pluriel($n, 'inscription') . ' à reporter sur un autre départ ou à rembourser' : "Personne n'était inscrit",
+            ),
             url:   "/departs/{$depart->id}",
             data:  ['depart_id' => $depart->id],
         );

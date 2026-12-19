@@ -40,6 +40,8 @@ class EnsureEmailVerified
         'api/logout',
         'api/password/change',
         'api/profile',
+        'api/double-verification*',
+        'api/me/sessions*',
         'api/me/photo',
         'api/email/resend-verification',
     ];
@@ -77,9 +79,8 @@ class EnsureEmailVerified
         // Mutation métier bloquée.
         return response()->json([
             'code'    => 'email_not_verified',
-            'message' => "Vérifiez votre adresse email pour activer toutes les "
-                . "fonctionnalités. Un lien de confirmation vous a été envoyé "
-                . "lors de votre inscription.",
+            'message' => "Rien ne peut être enregistré tant que votre adresse e-mail n'est pas confirmée. "
+                . 'Cliquez sur le lien reçu par e-mail à votre inscription (regardez aussi dans les courriers indésirables).',
         ], 403);
     }
 }

@@ -26,6 +26,26 @@ use Illuminate\Support\Facades\Schema;
  */
 class NotificationService
 {
+    /** Des phrases courtes, les vides ignorées : « Dakar, 2 places. Relancez le client. » */
+    public static function phrases(?string ...$phrases): ?string
+    {
+        $p = array_filter(array_map(fn (?string $x) => trim((string) $x), $phrases), fn (string $x) => $x !== '');
+
+        return $p === [] ? null : implode(' ', array_map(fn (string $x) => preg_match('/[.!?…]$/u', $x) ? $x : $x . '.', $p));
+    }
+
+    /** « Fatou Sarr », ou le texte de remplacement quand la fiche n'a pas de client. */
+    public static function nom(?object $personne, string $sinon = 'Client sans nom'): string
+    {
+        return trim(($personne->prenom ?? '') . ' ' . ($personne->nom ?? '')) ?: $sinon;
+    }
+
+    /** « 1 place », « 3 places » */
+    public static function pluriel(int $n, string $mot): string
+    {
+        return $n . ' ' . $mot . ($n > 1 ? 's' : '');
+    }
+
     /**
      * Notifie tous les utilisateurs actifs de l'agence courante.
      */

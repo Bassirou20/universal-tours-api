@@ -66,7 +66,7 @@ class SendDailySummary extends Command
             // notifyAll utilise le tenant courant → users de cette agence uniquement
             NotificationService::notifyAll(
                 type:  'daily_summary',
-                title: "Récap du jour",
+                title: 'Votre journée du ' . \Illuminate\Support\Carbon::parse($today)->format('d/m/Y'),
                 body:  $body,
                 url:   "/dashboard",
                 data:  [

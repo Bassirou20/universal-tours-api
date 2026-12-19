@@ -30,6 +30,7 @@ return [
 
     'max_age' => 0,
 
-    'supports_credentials' => false,
+    // Le cookie de connexion voyage entre le site et l'API (même domaine)
+    'supports_credentials' => true,
 
 ];

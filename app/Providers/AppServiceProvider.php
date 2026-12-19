@@ -40,8 +40,16 @@ class AppServiceProvider extends ServiceProvider
         JsonResource::withoutWrapping();
 
         // Une connexion inutilisée depuis trop longtemps n'ouvre plus rien
+        // et un compte désactivé non plus, même si sa connexion était encore ouverte
         \Laravel\Sanctum\Sanctum::authenticateAccessTokensUsing(fn ($token, bool $valide) => $valide
+            && (! $token->tokenable instanceof \App\Models\User || $token->tokenable->actif)
             && (! $token->last_used_at || $token->last_used_at->gte(now()->subDays((int) config('sanctum.inactivite_jours', 14)))));
+
+        // Champs mal remplis : des messages en français, avec le nom du champ tel qu'à l'écran
+        \Illuminate\Support\Facades\Validator::resolver(fn ($traduction, $donnees, $regles, $messages, $noms) => new \App\Support\ValidateurClair($traduction, $donnees, $regles, $messages, $noms));
+
+        // Exports Excel : un nom saisi « =… » reste du texte
+        config(['excel.value_binder.default' => \App\Support\ValeursExcel::class]);
 
         // En production, les liens générés (PDF, e-mails) sont toujours en https
         if ($this->app->isProduction()) {

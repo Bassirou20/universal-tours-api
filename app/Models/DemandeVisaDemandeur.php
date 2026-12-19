@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\Confidentiel;
 use App\Traits\BelongsToAgency;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -28,6 +29,7 @@ class DemandeVisaDemandeur extends Model
     ];
 
     protected $casts = [
+        'passeport_numero'     => Confidentiel::class,
         'date_naissance'       => 'date:Y-m-d',
         'passeport_delivrance' => 'date:Y-m-d',
         'passeport_expiration' => 'date:Y-m-d',
@@ -37,7 +39,7 @@ class DemandeVisaDemandeur extends Model
     ];
 
     // Le chemin du fichier ne sort jamais : la photo passe par une route sécurisée.
-    protected $hidden = ['photo_path'];
+    protected $hidden = ['photo_path', 'passeport_index'];
     protected $appends = ['has_photo'];
 
     public function demande(): BelongsTo

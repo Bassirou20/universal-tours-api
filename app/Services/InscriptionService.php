@@ -86,8 +86,12 @@ class InscriptionService
             $ins->load('client', 'depart.voyage');
             NotificationService::notifyAll(
                 type:  'inscription_created',
-                title: ($ins->statut === Inscription::ATTENTE ? "Liste d'attente, " : 'Nouvelle inscription, ') . $ins->reference,
-                body:  implode(', ', array_filter([self::nomClient($ins), $ins->intitule(), $ins->nb_places . ' place' . ($ins->nb_places > 1 ? 's' : '')])),
+                title: ($ins->statut === Inscription::ATTENTE ? "En liste d'attente : " : 'Nouvelle inscription : ') . NotificationService::nom($ins->client),
+                body:  NotificationService::phrases(
+                    implode(', ', array_filter([$ins->intitule(), NotificationService::pluriel((int) $ins->nb_places, 'place')])),
+                    $ins->statut === Inscription::ATTENTE ? 'Le départ est complet : vous serez prévenu si une place se libère' : null,
+                    "Référence {$ins->reference}",
+                ),
                 url:   "/inscriptions/{$ins->id}",
                 data:  ['inscription_id' => $ins->id],
             );
@@ -252,8 +256,12 @@ class InscriptionService
         }
         NotificationService::notifyAll(
             type:  'inscription_cancelled',
-            title: "Inscription annulée, {$i->reference}",
-            body:  implode(', ', array_filter([self::nomClient($i), $i->intitule(), $i->motif_annulation])),
+            title: 'Inscription annulée : ' . NotificationService::nom($i->client),
+            body:  NotificationService::phrases(
+                implode(', ', array_filter([$i->intitule(), NotificationService::pluriel((int) $i->nb_places, 'place')])),
+                $i->motif_annulation ? "Motif : {$i->motif_annulation}" : null,
+                "Référence {$i->reference}",
+            ),
             url:   "/inscriptions/{$i->id}",
             data:  ['inscription_id' => $i->id],
         );
@@ -427,8 +435,11 @@ class InscriptionService
         if ($libres > 0 && $n > 0) {
             NotificationService::notifyAll(
                 type:  'place_liberee',
-                title: "Place libérée, {$d->voyage?->nom}",
-                body:  "{$libres} place" . ($libres > 1 ? 's' : '') . ' pour le ' . $d->date_depart->format('d/m/Y') . ", {$n} client" . ($n > 1 ? 's' : '') . " en liste d'attente",
+                title: ($libres > 1 ? "{$libres} places se sont libérées" : 'Une place s\'est libérée') . " : {$d->voyage?->nom}",
+                body:  NotificationService::phrases(
+                    'Départ du ' . $d->date_depart->format('d/m/Y'),
+                    NotificationService::pluriel($n, 'client') . ($n > 1 ? ' attendent' : ' attend') . " sur la liste d'attente : proposez-" . ($n > 1 ? 'leur' : 'lui') . ' la place',
+                ),
                 url:   "/departs/{$d->id}",
                 data:  ['depart_id' => $d->id],
             );
@@ -582,11 +593,6 @@ class InscriptionService
                 usleep(50000 * $essai);
             }
         }
-    }
-
-    private static function nomClient(Inscription $i): ?string
-    {
-        return $i->client ? trim("{$i->client->prenom} {$i->client->nom}") ?: null : null;
     }
 
     private static function money(float $v): string

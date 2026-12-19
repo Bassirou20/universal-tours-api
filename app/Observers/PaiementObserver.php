@@ -7,6 +7,7 @@ use App\Models\Paiement;
 use App\Services\Echeancier;
 use App\Services\FactureDossier;
 use App\Services\NotificationService;
+use App\Support\FactureFilters;
 
 /**
  * Un paiement, quel que soit le parcours (fiche réservation, demande de visa,
@@ -54,11 +55,18 @@ class PaiementObserver
         [$client, $url, $objet] = self::contexte($achat ?? $facture);
         $ref = $facture->numero ?? ('#' . $facture->id);
         $texte = number_format($montant, 0, ',', ' ') . ' ' . ($facture->devise ?? 'XOF');
+        $reste = (float) Facture::query()->whereKey($facture->id)->selectRaw(FactureFilters::SQL_RESTE . ' as reste')->value('reste');
+        $pour = implode(', ', array_filter([$objet, "facture {$ref}"]));
+        $enModes = implode(' + ', array_filter(array_map(self::modeLabel(...), $modes)));
 
         NotificationService::notifyAll(
             type:  'payment_received',
             title: "Paiement reçu, {$texte}",
-            body:  implode(', ', array_filter([$client, $objet, "Facture {$ref}", implode(' + ', array_filter(array_map(self::modeLabel(...), $modes)))])),
+            body:  NotificationService::phrases(
+                ($client ?? 'Client sans nom') . ", pour {$pour}",
+                $enModes ? "Payé par : {$enModes}" : null,
+                $reste > 0.5 ? 'Il reste ' . number_format($reste, 0, ',', ' ') . ' ' . ($facture->devise ?? 'XOF') . ' à encaisser' : null,
+            ),
             url:   $url,
             data:  ['facture_id' => $facture->id, 'paiement_id' => $paiementId],
         );
@@ -66,8 +74,8 @@ class PaiementObserver
         if ($apres === 'paye_totalement' && $avant !== 'paye_totalement') {
             NotificationService::notifyAll(
                 type:  'invoice_paid',
-                title: "Facture soldée, {$ref}",
-                body:  implode(', ', array_filter([$client, $objet])) ?: null,
+                title: 'Facture soldée : ' . ($client ?? $ref),
+                body:  NotificationService::phrases('Tout est payé pour ' . implode(', ', array_filter([$objet, "facture {$ref}"])), "Plus rien à encaisser"),
                 url:   $url,
                 data:  ['facture_id' => $facture->id],
             );

@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Models\User;
+use App\Services\ChiffrerDonnees;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +42,20 @@ class VerifierProduction extends Command
             $ligne(false, 'connexion', $e->getMessage());
         }
 
+        $this->line('Protection des données');
+        $ligne(! in_array(strtolower((string) config('logging.channels.daily.level')), ['debug', 'info'], true), 'journaux techniques limités aux problèmes', 'LOG_LEVEL=warning');
+        $lisibles = DIRECTORY_SEPARATOR === '/' ? array_filter(glob(base_path('.env*')) ?: [], fn ($f) => ! str_ends_with($f, '.example') && (fileperms($f) & 0007)) : [];
+        $ligne($lisibles === [], 'fichiers de configuration fermés aux autres comptes du serveur', 'chmod 640 sur ' . implode(', ', array_map('basename', $lisibles)));
+        $ligne((glob(storage_path('app/sauvegardes/*.sql.gz')) ?: []) === [], 'sauvegardes chiffrées', 'php artisan donnees:chiffrer');
+        try {
+            $clair = collect(ChiffrerDonnees::COLONNES)->sum(fn ($colonne, $table) => DB::table($table)->whereNotNull($colonne)->where($colonne, '!=', '')->where($colonne, 'not like', 'eyJ%')->count());
+            $ligne($clair === 0, 'numéros de passeport chiffrés', "{$clair} encore en clair : php artisan donnees:chiffrer");
+            $sans = User::where('role', User::ROLE_SUPER_ADMIN)->where('actif', true)->whereNull('double_active_le')->count();
+            $ligne($sans === 0, 'double vérification des comptes super-admin', 'à activer depuis « Mon profil »');
+        } catch (\Throwable $e) {
+            $ligne(false, 'chiffrement de la base', 'php artisan migrate --force');
+        }
+
         $this->line('Abonnements');
         $ligne(config('billing.provider') === 'paydunya', 'paiement réel (BILLING_PROVIDER=paydunya)', 'en « fake », les agences ne peuvent pas payer en ligne');
         $paydunya = (array) config('services.paydunya');
@@ -54,7 +70,7 @@ class VerifierProduction extends Command
         $ligne(filled(config('mail.from.address')), 'adresse d\'expédition', 'MAIL_FROM_ADDRESS');
         $ligne(filled(config('services.platform.alert_email')), 'e-mail d\'alerte en cas d\'erreur', 'PLATFORM_ALERT_EMAIL');
         $ligne(is_link(public_path('storage')) || is_dir(public_path('storage')), 'lien public des logos', 'php artisan storage:link');
-        $sauvegardes = glob(storage_path('app/sauvegardes/*.sql.gz')) ?: [];
+        $sauvegardes = glob(storage_path('app/sauvegardes/*.sql.gz*')) ?: [];
         $ligne($sauvegardes !== [] && max(array_map('filemtime', $sauvegardes)) > now()->subDays(2)->getTimestamp(), 'sauvegarde de moins de 2 jours', 'php artisan sauvegarde:base, puis le cron s\'en charge chaque nuit');
         $ligne(filled(config('database.sauvegarde.disque')), 'copie des sauvegardes hors du serveur', 'SAUVEGARDE_DISQUE (un disque S3, FTP…)');
         $libre = @disk_free_space(storage_path()) ?: 0;

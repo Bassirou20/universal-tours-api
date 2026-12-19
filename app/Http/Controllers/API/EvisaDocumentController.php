@@ -5,8 +5,10 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\UpdateEvisaDocumentRequest;
 use App\Http\Resources\EvisaDocumentResource;
+use App\Models\ActivityLog;
 use App\Models\Client;
 use App\Models\EvisaDocument;
+use App\Support\FichiersPrives;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -31,14 +33,10 @@ class EvisaDocumentController extends Controller
     /** Téléchargement scellé. */
     public function download(EvisaDocument $document)
     {
-        if (! Storage::disk($document->disk)->exists($document->path)) {
-            abort(404, 'Fichier introuvable.');
-        }
+        // Qui a ouvert le passeport de qui : écrit dans le journal de l'agence
+        ActivityLog::record('document_ouvert', 'Pièce de visa ouverte : ' . ($document->original_name ?: $document->type), $document);
 
-        return Storage::disk($document->disk)->download(
-            $document->path,
-            $document->original_name ?: basename($document->path),
-        );
+        return FichiersPrives::reponse($document->disk, $document->path, $document->original_name);
     }
 
     /** Mise à jour des métadonnées (statut de validation, libellé, notes, demandeur). */

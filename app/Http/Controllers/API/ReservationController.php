@@ -1351,8 +1351,16 @@ private function tracerPenalite(Reservation $reservation, string $type, float $m
     $client = trim(($reservation->client?->prenom ?? '') . ' ' . ($reservation->client?->nom ?? ''));
     \App\Services\NotificationService::notifyAll(
         type:  'penalty_applied',
-        title: 'Pénalité appliquée, ' . EncaissementService::money($montant),
-        body:  "Réservation {$reservation->reference}" . ($client ? ", {$client}" : ''),
+        title: 'Pénalité de ' . EncaissementService::money($montant) . ($client ? " : {$client}" : ''),
+        body:  \App\Services\NotificationService::phrases(
+            "Réservation {$reservation->reference}",
+            match ($p->traitement) {
+                \App\Models\ReservationPenalite::TRAITEMENT_DEDUIT_AVOIR => "Elle est retirée de l'avoir du client",
+                \App\Models\ReservationPenalite::TRAITEMENT_FACTURE_SEPAREE => 'Elle reste à encaisser, sur une facture à part',
+                default => "Elle est gardée sur ce que le client avait payé",
+            },
+            $motif ? "Motif : {$motif}" : null,
+        ),
         url:   "/reservations/{$reservation->id}",
         data:  ['reservation_id' => $reservation->id, 'penalite_id' => $p->id],
     );

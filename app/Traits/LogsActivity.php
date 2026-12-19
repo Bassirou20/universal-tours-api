@@ -3,6 +3,7 @@
 namespace App\Traits;
 
 use App\Models\ActivityLog;
+use App\Services\ChiffrerDonnees;
 
 trait LogsActivity
 {
@@ -28,6 +29,7 @@ trait LogsActivity
             foreach ($meaningful as $field => $newVal) {
                 $changes[$field] = ['avant' => $original[$field] ?? null, 'apres' => $newVal];
             }
+            $changes = ChiffrerDonnees::masquerJournal($changes);
 
             ActivityLog::record(
                 'updated',

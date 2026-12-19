@@ -10,6 +10,7 @@ use App\Models\Facture;
 use App\Models\Inscription;
 use App\Models\Reservation;
 use App\Models\Voyage;
+use App\Support\Coffre;
 use Illuminate\Http\Request;
 
 /**
@@ -62,7 +63,7 @@ class SearchController extends Controller
             ->where(fn ($w) => $w->where('reference', 'like', $like)->orWhere('pays_destination', 'like', $like)
                 ->orWhereHas('client', $matchClient)
                 ->orWhereHas('demandeurs', fn ($d) => $d->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)
-                    ->orWhere('passeport_numero', 'like', $like)))
+                    ->orWhere('passeport_index', Coffre::empreinte($q))))
             ->orderByDesc('id')->limit(self::LIMIT)
             ->get(['id', 'reference', 'pays_destination', 'statut', 'montant_total', 'client_id'])
             ->map(fn ($v) => [

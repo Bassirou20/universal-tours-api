@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
 use App\Services\VentesDuMois;
+use App\Support\ValeursExcel;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -104,6 +108,9 @@ class RapportController extends Controller
         $c = new Spreadsheet();
         $sh = $c->getActiveSheet()->setTitle(mb_substr($moisTexte, 0, 31));
         $der = Coordinate::stringFromColumnIndex(count($titres));
+        // Un nom de client saisi « =… » reste du texte : seules nos sommes sont des formules
+        Cell::setValueBinder(new ValeursExcel());
+        ActivityLog::record('export', "Export : état des ventes, {$moisTexte}");
         $sh->setCellValue('A1', $agence?->name ?? 'Agence');
         $sh->setCellValue('A2', trim(implode(', ', array_filter([$agence?->address, $agence?->phone ? 'Tél : ' . $agence->phone : null]))));
         $sh->setCellValue('A4', 'ÉTAT DES VENTES : ' . mb_strtoupper($moisTexte));
@@ -132,7 +139,7 @@ class RapportController extends Controller
         $finSommes = $avecTva ? 19 : 18;
         foreach (range(10, $finSommes) as $k) {
             $col = Coordinate::stringFromColumnIndex($k);
-            $sh->setCellValue("{$col}{$tot}", $i > $t ? "=SUM({$col}" . ($t + 1) . ":{$col}{$i})" : 0);
+            $sh->setCellValueExplicit("{$col}{$tot}", $i > $t ? "=SUM({$col}" . ($t + 1) . ":{$col}{$i})" : '0', $i > $t ? DataType::TYPE_FORMULA : DataType::TYPE_NUMERIC);
         }
         $sh->getStyle("A{$tot}:{$der}{$tot}")->getFont()->setBold(true);
         $sh->getStyle("A{$tot}:{$der}{$tot}")->getBorders()->getTop()->setBorderStyle('thin');

@@ -78,7 +78,12 @@ class ScanOverdueInvoices extends Command
         NotificationService::notifyAll(
             type:  'invoice_overdue',
             title: $n === 1 ? "1 facture à relancer, {$reste}" : "{$n} factures à relancer, {$reste}",
-            body:  "Non soldées depuis plus de {$days} jours" . ($jours ? ", la plus ancienne date de {$jours} jours" : ''),
+            body:  NotificationService::phrases(
+                $n === 1
+                    ? "Ce client n'a pas fini de payer" . ($jours ? ', ' . NotificationService::pluriel($jours, 'jour') . ' après la facture' : '')
+                    : "Ces clients n'ont pas fini de payer, plus de " . NotificationService::pluriel($days, 'jour') . ' après la facture' . ($jours ? '. La plus ancienne a ' . NotificationService::pluriel($jours, 'jour') : ''),
+                'Ouvrez la liste pour les relancer par WhatsApp',
+            ),
             url:   '/factures?follow=1',
             data:  ['groupe' => true, 'nombre' => $n, 'reste' => round((float) $stats->reste, 2), 'jours' => $days],
             agencyId: $agency->id,

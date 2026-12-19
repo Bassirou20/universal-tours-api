@@ -126,7 +126,7 @@ class ReservationFilters
                       ->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)
                       ->orWhere('telephone', 'like', $like)->orWhere('email', 'like', $like)))
                   ->orWhereHas('participants', fn ($p) => $p->where(fn ($pp) => $pp
-                      ->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('passeport', 'like', $like)))
+                      ->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('passeport_index', Coffre::empreinte($mot))))
                   ->orWhereHas('flightDetails', fn ($f) => $f->where(fn ($ff) => $ff
                       ->where('pnr', 'like', $like)->orWhere('ville_depart', 'like', $like)
                       ->orWhere('ville_arrivee', 'like', $like)->orWhere('compagnie', 'like', $like)))

@@ -55,6 +55,8 @@ class User extends Authenticatable
         'email_verification_token',
         // Identifiant Google du compte relié : inutile au front, pas d'exposition.
         'google_id',
+        // Double vérification et appareils : jamais dans une réponse
+        'double_secret', 'double_codes', 'double_active_le', 'double_dernier_pas', 'appareils', 'email_verification_envoye_le',
         // Chemin interne du fichier : le front reçoit l'adresse complète (photo_url).
         'photo_path',
     ];
@@ -67,6 +69,11 @@ class User extends Authenticatable
         'last_login_at'        => 'datetime',
         'must_change_password' => 'boolean',
         'actif'                => 'boolean',
+        'double_secret'        => 'encrypted',
+        'double_codes'         => 'encrypted:array',
+        'double_active_le'     => 'datetime',
+        'appareils'            => 'array',
+        'email_verification_envoye_le' => 'datetime',
     ];
 
     /** Adresse publique de la photo de profil (null sans photo). */

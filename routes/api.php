@@ -30,6 +30,7 @@ use App\Http\Controllers\API\BillingController;
 use App\Http\Controllers\API\EvisaDocumentController;
 use App\Http\Controllers\API\CotationController;
 use App\Http\Controllers\API\DemandeVisaController;
+use App\Http\Controllers\API\DoubleVerificationController;
 use App\Http\Controllers\API\SearchController;
 use App\Http\Controllers\API\SuiviController;
 use App\Http\Controllers\API\SuiviPublicController;
@@ -38,6 +39,7 @@ use App\Http\Controllers\API\SuiviPublicController;
 // Public
 // =========================
 Route::post('login', [AuthController::class, 'login']);
+Route::post('login/double', [AuthController::class, 'loginDouble'])->middleware('throttle:15,1');
 // Connexion avec Google : jeton vérifié auprès de Google, limité comme les essais de connexion
 Route::post('auth/google', [AuthController::class, 'google'])->middleware('throttle:10,1');
 
@@ -103,6 +105,7 @@ Route::prefix('proposition/{token}')->middleware(['throttle:60,1,proposition', '
 
 // refresh devrait être dans auth:sanctum (sinon $request->user() = null)
 Route::middleware(['auth:sanctum'])->post('refresh', [AuthController::class, 'refresh']);
+Route::middleware(['auth:sanctum', 'throttle:20,1'])->post('session/cookie', [AuthController::class, 'versCookie']);
 
 
 // =========================
@@ -110,7 +113,7 @@ Route::middleware(['auth:sanctum'])->post('refresh', [AuthController::class, 're
 // =========================
 // `tenant` est appliqué APRÈS auth:sanctum : il a besoin du user authentifié
 // pour résoudre l'agence courante (et la stocker dans App\Support\Tenant).
-Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])->group(function () {
+Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'verified.email'])->group(function () {
 
     // Recherche globale (palette Ctrl+K)
     Route::get('search', SearchController::class)->middleware('throttle:120,1');
@@ -135,6 +138,15 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::delete('me/sessions/{id}',  [AuthController::class, 'revokeSession']);
     Route::delete('me/sessions',       [AuthController::class, 'revokeAllOtherSessions']);
 
+    // Double vérification de son compte (code d'une application après le mot de passe)
+    Route::get('double-verification',            [DoubleVerificationController::class, 'show']);
+    Route::middleware('throttle:20,1')->group(function () {
+        Route::post('double-verification',           [DoubleVerificationController::class, 'preparer']);
+        Route::post('double-verification/confirmer', [DoubleVerificationController::class, 'confirmer']);
+        Route::post('double-verification/codes',     [DoubleVerificationController::class, 'codes']);
+        Route::delete('double-verification',         [DoubleVerificationController::class, 'destroy']);
+    });
+
     // Notifications (in-app)
     Route::get('notifications',                   [NotificationController::class, 'index']);
     Route::get('notifications/unread-count',      [NotificationController::class, 'unreadCount']);
@@ -149,7 +161,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
 
     // Clients
     // Avant la ressource : « export » ne doit pas être lu comme un id de client
-    Route::get('clients/export', [ClientController::class, 'export']);
+    Route::get('clients/export', [ClientController::class, 'export'])->middleware('journal:liste des clients');
     Route::get('clients/verifier', [ClientController::class, 'verifier']);
     Route::get('clients/doublons', [ClientController::class, 'doublons']);
     Route::post('clients/doublons/ignorer', [ClientController::class, 'ignorerDoublon']);
@@ -167,7 +179,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::post('taches/{tache}/faite', [\App\Http\Controllers\API\TacheController::class, 'faite']);
 
     // Produits
-    Route::get('produits/export', [ProduitController::class, 'export']);
+    Route::get('produits/export', [ProduitController::class, 'export'])->middleware('journal:hôtels et véhicules');
     Route::apiResource('produits', ProduitController::class);
     Route::post('produits/import', [ProduitController::class, 'import']);
 
@@ -238,7 +250,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::delete('evisa-documents/{document}', [EvisaDocumentController::class, 'destroy']);
 
     // Réservations
-    Route::get('reservations/export', [ReservationController::class, 'export']);
+    Route::get('reservations/export', [ReservationController::class, 'export'])->middleware('journal:liste des réservations');
     Route::get('reservations/fournisseurs', [ReservationController::class, 'fournisseurs']);
     // Import Excel (responsables) : modèle, vérification sans rien écrire, import
     Route::middleware('role:owner,admin,super_admin')->group(function () {
@@ -295,7 +307,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
 
     // Factures + PDF
     Route::get('factures', [FactureController::class, 'index']);
-    Route::get('factures/export', [FactureController::class, 'export']);
+    Route::get('factures/export', [FactureController::class, 'export'])->middleware('journal:liste des factures');
     Route::get('factures/non-facturees', [FactureController::class, 'nonFacturees']);
     Route::get('factures/a-trier', [FactureController::class, 'aTrier']);
     Route::post('factures/trier', [FactureController::class, 'trier'])->middleware('role:owner,admin,super_admin');
@@ -318,7 +330,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     // Fournisseurs : même module, ouverts à tous les membres de l'agence, agents compris (2026-12-18)
     Route::middleware('plan:suppliers_expenses')->group(function () {
         // Avant la ressource : « export » et « import » ne doivent pas être lus comme un id
-        Route::get('fournisseurs/export', [FournisseurController::class, 'export']);
+        Route::get('fournisseurs/export', [FournisseurController::class, 'export'])->middleware('journal:liste des fournisseurs');
         Route::get('fournisseurs/import/modele', [FournisseurController::class, 'modele']);
         Route::post('fournisseurs/import', [FournisseurController::class, 'import'])->middleware('throttle:20,1');
         Route::apiResource('fournisseurs', FournisseurController::class);
@@ -345,7 +357,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     // Membres de l'agence (nom et photo) pour le filtre « Membre » du journal
     Route::get('equipe', [UserController::class, 'equipe']);
     Route::get('paiements',                        [PaiementController::class, 'index']);
-    Route::get('paiements/export',                 [PaiementController::class, 'export']);
+    Route::get('paiements/export',                 [PaiementController::class, 'export'])->middleware('journal:liste des paiements');
     Route::get('paiements/{paiement}/recu',        [PaiementController::class, 'recu'])->whereNumber('paiement');
     Route::post('paiements/{paiement}/annuler',    [PaiementController::class, 'annuler']);
     Route::post('factures/{facture}/paiements',    [PaiementController::class, 'store']);
@@ -371,10 +383,11 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
         Route::delete('agency/me/cachet', [AgencyController::class, 'deleteCachet']);
 
         // Users (admin-only CRUD)
-        Route::get('users/export',                 [UserController::class, 'export']);
+        Route::get('users/export',                 [UserController::class, 'export'])->middleware('journal:liste de l’équipe');
         Route::post('users/bulk',                  [UserController::class, 'bulk']);
         Route::apiResource('users', UserController::class);
         Route::post('users/{user}/reset-password', [UserController::class, 'resetPassword']);
+        Route::delete('users/{user}/double-verification', [DoubleVerificationController::class, 'retirerMembre']);
         Route::get('users/{user}/stats',           [UserController::class, 'stats']);
 
         // Logs d'activité

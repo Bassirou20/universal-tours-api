@@ -220,8 +220,9 @@ class RappelsTest extends TestCase
         $this->assertCount(1, $deUser($this->agent));
         $this->assertCount(1, $deUser($this->owner));
         $n = $deUser($this->agent)->first();
-        $this->assertSame('1 rappel avant un départ', $n->title);
-        $this->assertSame('1 départ avec un reste à payer', $n->body);
+        $this->assertSame('1 départ avec un reste à payer', $n->title);
+        $this->assertStringStartsWith('Fatou Sarr, ', $n->body);
+        $this->assertStringEndsWith('Ouvrez la page Rappels pour vous en occuper.', $n->body);
         $this->assertSame('/rappels', $n->url);
 
         // Rien de nouveau : pas de seconde notification
@@ -236,8 +237,8 @@ class RappelsTest extends TestCase
         $lancer();
         $this->assertCount(2, $deUser($this->agent));
         $this->assertCount(1, $deUser($this->owner));
-        $this->assertSame('2 rappels avant les départs', $deUser($this->owner)->first()->title);
-        $this->assertSame('1 départ avec un reste à payer, 1 devis pas encore confirmé', $deUser($this->owner)->first()->body);
+        $this->assertSame('2 rappels à traiter', $deUser($this->owner)->first()->title);
+        $this->assertSame('1 départ avec un reste à payer, 1 devis pas encore confirmé. Pour Fatou Sarr et Mariama Kane.', $deUser($this->owner)->first()->body);
 
         // Le détail se recalcule à l'ouverture
         $this->actingAs($this->owner, 'sanctum');

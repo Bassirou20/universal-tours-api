@@ -15,12 +15,11 @@ class ReservationObserver
     public function created(Reservation $reservation): void
     {
         $reservation->loadMissing('client');
-        $clientName = trim((optional($reservation->client)->prenom ?? '') . ' ' . (optional($reservation->client)->nom ?? ''));
 
         NotificationService::notifyAll(
             type:  'reservation_created',
-            title: "Nouvelle réservation, {$reservation->reference}",
-            body:  implode(', ', array_filter([$clientName ?: null, $reservation->type_label])),
+            title: 'Nouvelle réservation : ' . NotificationService::nom($reservation->client),
+            body:  self::resume($reservation),
             url:   "/reservations/{$reservation->id}",
             data:  ['reservation_id' => $reservation->id],
         );
@@ -56,25 +55,36 @@ class ReservationObserver
 
         $newStatut = $reservation->statut;
         $reservation->loadMissing('client');
-        $clientName = trim((optional($reservation->client)->prenom ?? '') . ' ' . (optional($reservation->client)->nom ?? ''));
+        $client = NotificationService::nom($reservation->client);
         $url = "/reservations/{$reservation->id}";
 
         if ($newStatut === Reservation::STATUT_CONFIRME) {
             NotificationService::notifyAll(
                 type:  'reservation_confirmed',
-                title: "Réservation confirmée, {$reservation->reference}",
-                body:  $clientName ?: null,
+                title: "Réservation confirmée : {$client}",
+                body:  self::resume($reservation),
                 url:   $url,
                 data:  ['reservation_id' => $reservation->id],
             );
         } elseif ($newStatut === Reservation::STATUT_ANNULE) {
             NotificationService::notifyAll(
                 type:  'reservation_cancelled',
-                title: "Réservation annulée, {$reservation->reference}",
-                body:  $clientName ?: null,
+                title: "Réservation annulée : {$client}",
+                body:  self::resume($reservation),
                 url:   $url,
                 data:  ['reservation_id' => $reservation->id],
             );
         }
+    }
+
+    /** « Billet d'avion, 450 000 XOF. Référence RES-12. » */
+    private static function resume(Reservation $r): string
+    {
+        $montant = (float) $r->montant_total;
+
+        return (string) NotificationService::phrases(
+            implode(', ', array_filter([$r->type_label, $montant > 0 ? EncaissementService::money($montant) : null])),
+            "Référence {$r->reference}",
+        );
     }
 }

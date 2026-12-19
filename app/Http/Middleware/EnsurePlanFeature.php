@@ -49,8 +49,8 @@ class EnsurePlanFeature
             'code'    => 'feature_not_in_plan',
             'feature' => $feature,
             'plan'    => $agency->plan,
-            'message' => "Cette fonctionnalité n'est pas incluse dans votre formule « {$agency->plan} ». "
-                . 'Passez à une formule supérieure pour y accéder.',
+            'message' => "Cette fonction n'est pas dans votre formule " . \App\Services\SubscriptionService::nom($agency->plan) . '. '
+                . 'Passez à une formule supérieure pour vous en servir.',
         ], 403);
     }
 }

@@ -90,7 +90,7 @@ class PlanLimitsTest extends TestCase
             'prenom'   => 'Agent',
             'email'    => 'new-' . Str::lower(Str::random(10)) . '@test.local',
             'role'     => User::ROLE_AGENT,
-            'password' => 'password',
+            'password' => 'MotDePasse1',
             'actif'    => true,
         ];
     }

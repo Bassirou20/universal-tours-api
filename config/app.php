@@ -95,7 +95,7 @@ return [
     |
     */
 
-    'locale' => 'en',
+    'locale' => 'fr',
 
     /*
     |--------------------------------------------------------------------------
@@ -135,6 +135,9 @@ return [
     */
 
     'key' => env('APP_KEY'),
+
+    // Anciennes clés, séparées par des virgules : elles ne servent plus qu'à lire ce qu'elles ont chiffré
+    'previous_keys' => array_filter(explode(',', (string) env('APP_PREVIOUS_KEYS', ''))),
 
     'cipher' => 'AES-256-CBC',
 

@@ -2,12 +2,13 @@
 
 namespace App\Console\Commands;
 
+use App\Services\ChiffrerDonnees;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\Process\Process;
 
 /**
- * Copie complète de la base, compressée, gardée 14 jours sur le serveur et, si un
+ * Copie complète de la base, compressée et chiffrée, gardée 14 jours sur le serveur et, si un
  * disque de sauvegarde est configuré (SAUVEGARDE_DISQUE), envoyée aussi ailleurs.
  */
 class SauvegarderBase extends Command
@@ -19,7 +20,7 @@ class SauvegarderBase extends Command
     {
         $c = config('database.connections.mysql');
         $dossier = storage_path('app/sauvegardes');
-        @mkdir($dossier, 0750, true);
+        @mkdir($dossier, 0700, true);
         $nom = $c['database'] . '-' . now()->format('Y-m-d-His') . '.sql.gz';
         $chemin = $dossier . DIRECTORY_SEPARATOR . $nom;
 
@@ -42,12 +43,16 @@ class SauvegarderBase extends Command
             return self::FAILURE;
         }
 
+        // La copie est chiffrée : volée sur le serveur ou ailleurs, elle ne livre rien
+        $chemin = ChiffrerDonnees::fermerSauvegarde($chemin);
+        $nom = basename($chemin);
+
         if ($disque = config('database.sauvegarde.disque')) {
             Storage::disk($disque)->put('sauvegardes/' . $nom, fopen($chemin, 'rb'));
         }
 
         $jours = (int) ($this->option('jours') ?: config('database.sauvegarde.jours', 14));
-        foreach (glob($dossier . DIRECTORY_SEPARATOR . '*.sql.gz') ?: [] as $f) {
+        foreach (glob($dossier . DIRECTORY_SEPARATOR . '*.sql.gz*') ?: [] as $f) {
             if (filemtime($f) < now()->subDays($jours)->getTimestamp()) {
                 unlink($f);
             }

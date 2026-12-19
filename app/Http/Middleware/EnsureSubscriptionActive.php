@@ -39,6 +39,8 @@ class EnsureSubscriptionActive
         'api/password/change',
         'api/email/resend-verification',
         'api/profile',
+        'api/double-verification*',
+        'api/me/sessions*',
         // Souscription / paiement : doit rester possible quand l'essai est expiré.
         'api/billing/*',
     ];
@@ -89,8 +91,8 @@ class EnsureSubscriptionActive
         if ($trialExpired) {
             return response()->json([
                 'code'          => 'trial_expired',
-                'message'       => "Votre période d'essai gratuit est terminée. "
-                    . "Choisissez une formule pour continuer à utiliser Hironda.",
+                'message'       => "Votre essai gratuit est terminé : vous pouvez consulter vos données, mais plus rien enregistrer. "
+                    . 'Choisissez une formule pour continuer.',
                 'status'        => $agency->status,
                 'trial_ends_at' => optional($agency->trial_ends_at)->toIso8601String(),
             ], 403);
@@ -98,8 +100,8 @@ class EnsureSubscriptionActive
 
         return response()->json([
             'code'            => 'subscription_expired',
-            'message'         => "Votre abonnement a expiré. "
-                . "Renouvelez votre formule pour continuer à utiliser Hironda.",
+            'message'         => "Votre abonnement n'est plus payé : vous pouvez consulter vos données, mais plus rien enregistrer. "
+                . 'Renouvelez-le pour continuer.',
             'status'          => $agency->status,
             'next_billing_at' => optional($agency->next_billing_at)->toIso8601String(),
         ], 403);

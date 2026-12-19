@@ -6,8 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreUserRequest;
 use App\Http\Requests\UpdateUserRequest;
 use App\Http\Resources\UserResource;
+use App\Mail\AlerteSecuriteMail;
 use App\Models\User;
+use App\Services\Connexions;
 use App\Services\NotificationService;
+use App\Support\Csv;
+use App\Support\MotDePasse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
@@ -128,7 +132,7 @@ class UserController extends Controller
             fputcsv($out, ['ID', 'Prénom', 'Nom', 'Email', 'Rôle', 'Actif', 'Dernière connexion', 'Créé le'], ';');
 
             foreach ($users as $u) {
-                fputcsv($out, [
+                fputcsv($out, Csv::ligne([
                     $u->id,
                     $u->prenom ?? '',
                     $u->nom ?? '',
@@ -137,7 +141,7 @@ class UserController extends Controller
                     ($u->actif ? 'Oui' : 'Non'),
                     optional($u->last_login_at)->format('Y-m-d H:i'),
                     optional($u->created_at)->format('Y-m-d H:i'),
-                ], ';');
+                ]), ';');
             }
 
             fclose($out);
@@ -185,7 +189,9 @@ class UserController extends Controller
             }
             $updated = (clone $baseQuery)->whereIn('id', $ids)->update(['actif' => 1]);
         } else { // deactivate : jamais le propriétaire
-            $updated = (clone $baseQuery)->whereIn('id', $ids)->where('role', '!=', User::ROLE_OWNER)->update(['actif' => 0]);
+            $cibles = (clone $baseQuery)->whereIn('id', $ids)->where('role', '!=', User::ROLE_OWNER)->get();
+            $updated = User::whereKey($cibles->modelKeys())->update(['actif' => 0]);
+            Connexions::couper(...$cibles);
         }
 
         return response()->json([
@@ -229,7 +235,7 @@ class UserController extends Controller
         $user->role = $this->normalizeRole($data['role'] ?? User::ROLE_AGENT);
         $user->actif = isset($data['actif']) ? (int) !!$data['actif'] : 1;
         // Sans mot de passe choisi : un mot de passe provisoire, à changer à la première connexion
-        $provisoire = empty($data['password']) ? self::generateTempPassword() : null;
+        $provisoire = empty($data['password']) ? MotDePasse::provisoire() : null;
         $user->password = Hash::make($provisoire ?? $data['password']);
         $user->must_change_password = $provisoire !== null || ! empty($data['must_change_password']);
         // Compte créé par un admin de confiance (identifiants remis en main
@@ -242,8 +248,12 @@ class UserController extends Controller
         $fullName = trim(($user->prenom ?? '') . ' ' . ($user->nom ?? '')) ?: $user->email;
         NotificationService::notifyAdmins(
             type:  'user_created',
-            title: "Nouvel utilisateur, {$fullName}",
-            body:  "Rôle : " . ($user->role ?? 'employee'),
+            title: "Nouvel utilisateur : {$fullName}",
+            body:  NotificationService::phrases(
+                "{$user->email} peut maintenant ouvrir votre agence, avec le rôle "
+                    . ([User::ROLE_OWNER => 'propriétaire', User::ROLE_ADMIN => 'administrateur', User::ROLE_AGENT => 'agent'][$user->role] ?? $user->role),
+                "Si ce n'est pas normal, désactivez ce compte dans Utilisateurs",
+            ),
             url:   "/users",
             data:  ['user_id' => $user->id],
         );
@@ -356,6 +366,7 @@ class UserController extends Controller
         if (!empty($data['password'] ?? null)) {
             $user->password = Hash::make($data['password']);
         }
+        $ancienne = (string) $user->getOriginal('email');
 
         if (array_key_exists('actif', $data)) {
             if ($request->user()->id === $user->id && (int)!!$data['actif'] === 0) {
@@ -365,7 +376,22 @@ class UserController extends Controller
         }
 
 
+        $soi = $request->user()->id === $user->id;
+        // Son propre email ou mot de passe se change depuis le profil, avec le mot de passe actuel
+        if ($soi && $user->isDirty(['email', 'password'])) {
+            return response()->json(['message' => 'Changez votre email ou votre mot de passe depuis votre profil.'], 422);
+        }
+        $adresse = $user->isDirty('email');
+        $acces = $user->isDirty('password') || ! $user->actif;
         $user->save();
+
+        // Compte désactivé ou mot de passe remplacé : ses appareils sont déconnectés aussitôt
+        if ($acces && ! $soi) {
+            Connexions::couper($user);
+        }
+        if ($adresse) {
+            AlerteSecuriteMail::adresse($user, $ancienne);
+        }
 
         return new UserResource($user);
     }
@@ -385,6 +411,7 @@ class UserController extends Controller
 
         $user->actif = 0;
         $user->save();
+        Connexions::couper($user);
 
         return response()->json(['message' => 'Utilisateur désactivé']);
     }
@@ -409,8 +436,7 @@ class UserController extends Controller
             ], 422);
         }
 
-        // Génère un mot de passe temporaire lisible : 3 lettres + 4 chiffres + 1 symbole
-        $temp = self::generateTempPassword();
+        $temp = MotDePasse::provisoire();
 
         $user->forceFill([
             'password' => Hash::make($temp),
@@ -424,8 +450,8 @@ class UserController extends Controller
         \App\Services\NotificationService::notifyUser(
             $user->id,
             'password_reset',
-            "Votre mot de passe a été réinitialisé",
-            "Vous devrez le changer à votre prochaine connexion.",
+            'Votre mot de passe a été changé par ' . \App\Services\NotificationService::nom($request->user(), 'un responsable'),
+            "Vous allez devoir choisir le vôtre. Si vous n'avez rien demandé, parlez-en à votre responsable.",
             "/profile",
         );
 
@@ -502,27 +528,6 @@ class UserController extends Controller
             'created_at'        => $user->created_at,
             'must_change_password' => (bool)($user->must_change_password ?? false),
         ]);
-    }
-
-    /**
-     * Génère un mot de passe temporaire lisible (facile à dicter).
-     * Format : 3 lettres minuscules + 4 chiffres + 1 symbole sûr → ex: "abc1234!"
-     */
-    protected static function generateTempPassword(): string
-    {
-        $letters = 'abcdefghjkmnpqrstuvwxyz'; // exclure i, l, o pour la lisibilité
-        $digits  = '23456789';                  // exclure 0, 1
-        $symbols = '!@#$%';
-
-        $part1 = '';
-        for ($i = 0; $i < 3; $i++) $part1 .= $letters[random_int(0, strlen($letters) - 1)];
-
-        $part2 = '';
-        for ($i = 0; $i < 4; $i++) $part2 .= $digits[random_int(0, strlen($digits) - 1)];
-
-        $part3 = $symbols[random_int(0, strlen($symbols) - 1)];
-
-        return $part1 . $part2 . $part3;
     }
 
     /**

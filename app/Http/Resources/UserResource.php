@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\DoubleVerification;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -33,6 +34,7 @@ class UserResource extends JsonResource
             'role'                 => $this->role,
             'actif'                => (bool) $this->actif,
             'must_change_password' => (bool) $this->must_change_password,
+            'double_verification'  => DoubleVerification::active($this->resource),
             'email_verified_at'    => $this->email_verified_at,
             'last_login_at'        => $this->last_login_at,
             'created_at'           => $this->created_at,

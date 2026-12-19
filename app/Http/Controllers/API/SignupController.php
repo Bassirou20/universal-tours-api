@@ -8,6 +8,7 @@ use App\Mail\NewSubscriberMail;
 use App\Mail\WelcomeAgencyMail;
 use App\Models\Agency;
 use App\Models\User;
+use App\Services\Connexions;
 use App\Services\GoogleIdentite;
 use App\Services\NotificationService;
 use App\Services\SignupService;
@@ -17,7 +18,6 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
-use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Inscription publique d'une nouvelle agence (auto-signup).
@@ -69,7 +69,7 @@ class SignupController extends Controller
             'owner_email.unique'     => 'Cet email est déjà associé à un compte existant.',
             'owner_password.confirmed' => 'Les mots de passe ne correspondent pas.',
             'terms_accepted.accepted'  => 'Vous devez accepter les conditions d\'utilisation.',
-        ]);
+        ] + \App\Support\MotDePasse::MESSAGES);
 
         return $this->creer($data);
     }
@@ -172,15 +172,12 @@ class SignupController extends Controller
             //       Best effort — n'interrompt jamais l'inscription.
             $this->alertPlatformNewSubscriber($agency, $user);
 
-            // 3. Login automatique : génère un Sanctum token
-            $authToken = $user->createToken('signup_auto_login')->plainTextToken;
-
-            return response()->json([
+            // 3. Connexion ouverte aussitôt, comme après un mot de passe
+            return Connexions::ouvrir(request(), $user, [
                 'message' => 'Votre agence a été créée avec succès !',
                 'agency'  => $agency,
                 'user'    => $user,
-                'token'   => $authToken,
-            ], 201);
+            ], 'inscription', 201);
 
         } catch (\Throwable $e) {
             Log::error('Signup failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);

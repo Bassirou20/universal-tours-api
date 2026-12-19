@@ -16,7 +16,9 @@ use App\Models\Reservation;
 use App\Observers\PaiementObserver;
 use App\Services\EncaissementService;
 use App\Services\FacturationService;
+use App\Support\Coffre;
 use App\Support\FactureFilters;
+use App\Support\FichiersPrives;
 use App\Services\ClientIdentite;
 use App\Services\NotificationService;
 use Carbon\Carbon;
@@ -54,7 +56,7 @@ class DemandeVisaController extends Controller
             $base->where(fn ($w) => $w->where('reference', 'like', $like)
                 ->orWhere('pays_destination', 'like', $like)
                 ->orWhereHas('client', fn ($c) => $c->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('telephone', 'like', $like))
-                ->orWhereHas('demandeurs', fn ($d) => $d->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('passeport_numero', 'like', $like)));
+                ->orWhereHas('demandeurs', fn ($d) => $d->where('nom', 'like', $like)->orWhere('prenom', 'like', $like)->orWhere('passeport_index', Coffre::empreinte($request->get('search')))));
         }
 
         // Compteurs des filtres (indépendants de l'étape choisie)
@@ -140,12 +142,11 @@ class DemandeVisaController extends Controller
         $nb = $demande->demandeurs->count();
         NotificationService::notifyAll(
             type:  'visa_created',
-            title: "Nouvelle demande de visa, {$demande->reference}",
-            body:  implode(', ', array_filter([
-                $demande->client ? trim("{$demande->client->prenom} {$demande->client->nom}") : null,
-                $demande->pays_destination,
-                $nb . ' demandeur' . ($nb > 1 ? 's' : ''),
-            ])),
+            title: 'Nouvelle demande de visa : ' . NotificationService::nom($demande->client),
+            body:  NotificationService::phrases(
+                implode(', ', array_filter([$demande->pays_destination, NotificationService::pluriel($nb, 'demandeur')])),
+                "Référence {$demande->reference}",
+            ),
             url:   "/visas/{$demande->id}",
             data:  ['demande_visa_id' => $demande->id],
         );
@@ -273,11 +274,13 @@ class DemandeVisaController extends Controller
             NotificationService::notifyAll(
                 type:  $accorde ? 'visa_granted' : 'visa_refused',
                 title: ($accorde ? 'Visa accordé pour ' : 'Visa refusé pour ') . $nom,
-                body:  implode(', ', array_filter([
-                    $demande->reference,
-                    $demande->pays_destination,
-                    $accorde ? ($data['visa_numero'] ?? null) : ($data['motif_refus'] ?? null),
-                ])),
+                body:  NotificationService::phrases(
+                    implode(', ', array_filter([$demande->pays_destination, "demande {$demande->reference}"])),
+                    $accorde
+                        ? (empty($data['visa_numero']) ? null : "Visa n° {$data['visa_numero']}")
+                        : (empty($data['motif_refus']) ? "Motif pas encore indiqué" : "Motif : {$data['motif_refus']}"),
+                    'Prévenez le client',
+                ),
                 url:   "/visas/{$demande->id}",
                 data:  ['demande_visa_id' => $demande->id, 'demandeur_id' => $demandeur->id],
             );
@@ -307,7 +310,7 @@ class DemandeVisaController extends Controller
         if ($demandeur->photo_path && Storage::disk(self::DISK)->exists($demandeur->photo_path)) {
             Storage::disk(self::DISK)->delete($demandeur->photo_path);
         }
-        $path = $request->file('photo')->store("visas/agency_{$demande->agency_id}/demande_{$demande->id}/photos", self::DISK);
+        $path = FichiersPrives::enregistrer($request->file('photo'), "visas/agency_{$demande->agency_id}/demande_{$demande->id}/photos", self::DISK);
         $demandeur->forceFill(['photo_path' => $path])->save();
         return response()->json(['has_photo' => true]);
     }
@@ -316,8 +319,8 @@ class DemandeVisaController extends Controller
     public function photoShow(DemandeVisa $demande, DemandeVisaDemandeur $demandeur)
     {
         abort_unless((int) $demandeur->demande_visa_id === (int) $demande->id && $demandeur->photo_path, 404);
-        abort_unless(Storage::disk(self::DISK)->exists($demandeur->photo_path), 404, 'Photo introuvable.');
-        return Storage::disk(self::DISK)->response($demandeur->photo_path, null, ['Cache-Control' => 'private, max-age=300']);
+
+        return FichiersPrives::reponse(self::DISK, $demandeur->photo_path, enLigne: true, entetes: ['Cache-Control' => 'private, max-age=300']);
     }
 
     /** DELETE /demandes-visa/{demande}/demandeurs/{demandeur}/photo */
@@ -347,7 +350,7 @@ class DemandeVisaController extends Controller
         }
 
         $file = $request->file('file');
-        $path = $file->store("visas/agency_{$demande->agency_id}/demande_{$demande->id}", self::DISK);
+        $path = FichiersPrives::enregistrer($file, "visas/agency_{$demande->agency_id}/demande_{$demande->id}", self::DISK);
 
         $document = EvisaDocument::create([
             'agency_id'       => $demande->agency_id,

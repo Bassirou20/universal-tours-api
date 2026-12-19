@@ -15,9 +15,9 @@ use App\Models\Paiement;
 use App\Models\Reservation;
 use App\Services\NotificationService;
 use App\Services\SuiviClient;
+use App\Support\FichiersPrives;
 use App\Support\RecuPdf;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 /**
@@ -79,9 +79,8 @@ class SuiviPublicController extends Controller
     public function document(Request $request, string $token, int $id)
     {
         $doc = SuiviClient::documentsAgence($this->lien($request)->dossier())->findOrFail($id);
-        abort_unless(Storage::disk($doc->disk)->exists($doc->path), 404, 'Fichier introuvable.');
 
-        return Storage::disk($doc->disk)->download($doc->path, $doc->original_name ?: basename($doc->path));
+        return FichiersPrives::reponse($doc->disk, $doc->path, $doc->original_name);
     }
 
     /** Le client envoie la preuve d'un paiement : rien n'est encaissé, l'agence vérifie. */
@@ -106,7 +105,7 @@ class SuiviPublicController extends Controller
             'lien_id'       => $lien->id,
             'origine'       => DocumentSuivi::ORIGINE_CLIENT,
             'categorie'     => DocumentSuivi::JUSTIFICATIF,
-            'path'          => $file->store($this->dossierFichiers($lien), self::DISK),
+            'path'          => FichiersPrives::enregistrer($file, $this->dossierFichiers($lien), self::DISK),
             'disk'          => self::DISK,
             'original_name' => $this->nomFichier($file->getClientOriginalName()),
             'mime_type'     => $file->getMimeType(),
@@ -120,8 +119,8 @@ class SuiviPublicController extends Controller
         $montant = $doc->montant ? ' de ' . number_format($doc->montant, 0, ',', ' ') . ' XOF' : '';
         ActivityLog::record('suivi_justificatif', "Justificatif de paiement{$montant} reçu du client ({$d->reference})", $d);
         NotificationService::notifyAll(
-            type: 'client_justificatif', title: "Justificatif de paiement, {$d->reference}",
-            body: "{$client} a transmis un justificatif{$montant}, à vérifier.",
+            type: 'client_justificatif', title: "Paiement à vérifier : {$client}",
+            body: "{$client} a envoyé un reçu de paiement{$montant} pour {$d->reference}. Vérifiez que l'argent est bien arrivé, puis validez le reçu : il n'est pas encore encaissé.",
             url: $this->urlDossier($d), data: LienSuivi::cle($d) + ['document_id' => $doc->id], agencyId: $lien->agency_id,
         );
 
@@ -163,7 +162,7 @@ class SuiviPublicController extends Controller
             'demandeur_id'      => (int) $data['demandeur_id'],
             'client_id'         => $d->client_id,
             'type'              => $data['type'],
-            'path'              => $file->store("visas/agency_{$lien->agency_id}/demande_{$d->id}", self::DISK),
+            'path'              => FichiersPrives::enregistrer($file, "visas/agency_{$lien->agency_id}/demande_{$d->id}", self::DISK),
             'disk'              => self::DISK,
             'original_name'     => $this->nomFichier($file->getClientOriginalName()),
             'mime_type'         => $file->getMimeType(),
@@ -197,8 +196,11 @@ class SuiviPublicController extends Controller
         $n = EvisaDocument::where('demande_visa_id', $d->id)->where('depose_par_client', true)->where('statut', EvisaDocument::STATUT_EN_ATTENTE)->count();
         Notification::where('type', 'client_piece')->whereNull('read_at')->whereNull('important_at')->where('url', $this->urlDossier($d))->delete();
         NotificationService::notifyAll(
-            type: 'client_piece', title: "Pièces reçues, {$d->reference}",
-            body: (SuiviClient::nom($d->client) ?: 'Le client') . ' : ' . $n . ' pièce' . ($n > 1 ? 's' : '') . ' à vérifier.',
+            type: 'client_piece', title: 'Pièces de visa à vérifier : ' . (SuiviClient::nom($d->client) ?: $d->reference),
+            body: NotificationService::phrases(
+                NotificationService::pluriel($n, 'pièce') . ($n > 1 ? ' attendent' : ' attend') . " votre réponse pour la demande {$d->reference}",
+                'Acceptez ou refusez chaque pièce : le client voit votre réponse sur son lien',
+            ),
             url: $this->urlDossier($d), data: ['demande_visa_id' => $d->id], agencyId: $lien->agency_id,
         );
     }

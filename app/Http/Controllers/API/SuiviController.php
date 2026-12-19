@@ -17,6 +17,7 @@ use App\Services\EncaissementService;
 use App\Services\FactureDossier;
 use App\Services\SuiviClient;
 use Illuminate\Http\Request;
+use App\Support\FichiersPrives;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -120,7 +121,7 @@ class SuiviController extends Controller
             'origine'       => DocumentSuivi::ORIGINE_AGENCE,
             'categorie'     => $data['categorie'],
             'label'         => $data['label'] ?? null,
-            'path'          => $file->store("suivi/agency_{$d->agency_id}/{$type}_{$d->id}", self::DISK),
+            'path'          => FichiersPrives::enregistrer($file, "suivi/agency_{$d->agency_id}/{$type}_{$d->id}", self::DISK),
             'disk'          => self::DISK,
             'original_name' => mb_substr($file->getClientOriginalName(), -150),
             'mime_type'     => $file->getMimeType(),
@@ -143,9 +144,7 @@ class SuiviController extends Controller
 
     public function download(DocumentSuivi $document)
     {
-        abort_unless(Storage::disk($document->disk)->exists($document->path), 404, 'Fichier introuvable.');
-
-        return Storage::disk($document->disk)->download($document->path, $document->original_name ?: basename($document->path), ['X-Content-Type-Options' => 'nosniff']);
+        return FichiersPrives::reponse($document->disk, $document->path, $document->original_name);
     }
 
     // ── Justificatifs de paiement ───────────────────────────────────────────

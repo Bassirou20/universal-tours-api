@@ -45,7 +45,7 @@ class SetTenantContext
         // ─── Cas 2 : User normal — DOIT avoir une agency_id ──────────────────
         if (! $user->agency_id) {
             return response()->json([
-                'message' => 'Compte utilisateur incohérent : aucune agence associée. Contactez le support.',
+                'message' => "Votre compte n'est relié à aucune agence. Écrivez-nous pour que nous le corrigions.",
             ], 403);
         }
 
@@ -53,14 +53,14 @@ class SetTenantContext
 
         if (! $agency) {
             return response()->json([
-                'message' => 'Agence introuvable. Contactez le support.',
+                'message' => "L'agence de votre compte n'existe plus. Écrivez-nous pour comprendre ce qui s'est passé.",
             ], 403);
         }
 
         // Bloquer l'accès si l'agence est suspendue ou résiliée
         if (! $agency->canAccessApp()) {
             return response()->json([
-                'message' => 'L\'accès à votre agence est désactivé.',
+                'message' => $this->humanReadableStatus($agency->status),
                 'status'  => $agency->status,
                 'reason'  => $this->humanReadableStatus($agency->status),
             ], 403);

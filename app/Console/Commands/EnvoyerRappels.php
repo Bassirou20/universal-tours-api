@@ -45,10 +45,8 @@ class EnvoyerRappels extends Command
             try {
                 $urgents = Rappels::urgents();
                 $items = array_merge(...array_values($urgents));
-                $n = count($items);
-                if ($this->prevenir($agence->id, 'rappels', $items,
-                    $n === 1 ? '1 rappel avant un départ' : "{$n} rappels avant les départs",
-                    Rappels::resume($urgents), '/rappels', ['compte' => array_map('count', $urgents)])) {
+                [$titre, $texte] = $items ? Rappels::annonce($urgents) : ['', ''];
+                if ($this->prevenir($agence->id, 'rappels', $items, $titre, $texte, '/rappels', ['compte' => array_map('count', $urgents)])) {
                     $envoyees++;
                     $this->info("[{$agence->slug}] " . Rappels::resume($urgents));
                 }
@@ -60,7 +58,9 @@ class EnvoyerRappels extends Command
                     $m = count($clients);
                     if ($this->prevenir($agence->id, 'clients_a_relancer', $clients,
                         $m === 1 ? "1 client de l'an dernier à relancer" : "{$m} clients de l'an dernier à relancer",
-                        "Ils avaient voyagé avec vous à cette période l'an dernier", '/rappels#relancer', ['nombre' => $m])) {
+                        $m === 1 ? "Ce client avait voyagé avec vous à cette période l'an dernier et n'a rien acheté depuis. Proposez-lui un nouveau voyage."
+                            : "Ils avaient voyagé avec vous à cette période l'an dernier et n'ont rien acheté depuis. Proposez-leur un nouveau voyage.",
+                        '/rappels#relancer', ['nombre' => $m])) {
                         $envoyees++;
                         $this->info("[{$agence->slug}] {$m} client(s) à relancer");
                     }

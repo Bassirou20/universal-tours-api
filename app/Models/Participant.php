@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\Confidentiel;
 use App\Traits\BelongsToAgency;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -22,6 +23,10 @@ class Participant extends Model
         'produit_id',
         'reservation_id',
     ];
+
+    protected $hidden = ['passeport_index'];
+
+    protected $casts = ['passeport' => Confidentiel::class];
 
      public function produit()
     {

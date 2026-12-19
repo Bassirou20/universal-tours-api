@@ -1,0 +1,19 @@
+# Chaque lundi et à chaque envoi : une brique utilisée a-t-elle une faille connue ?
+name: Failles connues
+on:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '0 7 * * 1'
+permissions:
+  contents: read
+jobs:
+  composer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: composer audit --locked

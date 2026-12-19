@@ -161,8 +161,11 @@ class TacheController extends Controller
             return;
         }
         $auteur = auth()->user();
-        NotificationService::notifyUser($t->assigne_a, 'tache_assignee', 'Une tâche pour vous',
-            $t->titre . ($t->echeance ? ', pour le ' . $t->echeance->format('d/m/Y') : '') . ($auteur ? '. Donnée par ' . trim("{$auteur->prenom} {$auteur->nom}") . '.' : ''),
+        NotificationService::notifyUser($t->assigne_a, 'tache_assignee', "Une tâche pour vous : {$t->titre}",
+            NotificationService::phrases(
+                $t->echeance ? 'À faire pour le ' . $t->echeance->format('d/m/Y') : 'Sans date limite',
+                $auteur ? 'Confiée par ' . NotificationService::nom($auteur) : null,
+            ),
             '/taches', ['tache_id' => $t->id]);
     }
 

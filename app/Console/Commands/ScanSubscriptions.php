@@ -46,8 +46,8 @@ class ScanSubscriptions extends Command
             if (! $dry) {
                 NotificationService::notifyAdmins(
                     type:  'subscription_reminder',
-                    title: 'Échéance de votre abonnement',
-                    body:  'Votre abonnement arrive à échéance le ' . $agency->next_billing_at->format('d/m/Y') . '. Renouvelez pour éviter toute interruption.',
+                    title: 'Votre abonnement se termine le ' . $agency->next_billing_at->format('d/m/Y'),
+                    body:  "Renouvelez-le avant cette date. Sinon, votre équipe ne pourra plus rien enregistrer après {$grace} jours de retard.",
                     url:   '/agency/abonnement',
                     data:  ['next_billing_at' => $agency->next_billing_at->toIso8601String()],
                     agencyId: $agency->id,
@@ -69,8 +69,8 @@ class ScanSubscriptions extends Command
                 $agency->update(['status' => Agency::STATUS_PAST_DUE]);
                 NotificationService::notifyAdmins(
                     type:  'subscription_past_due',
-                    title: 'Paiement en retard',
-                    body:  "Votre abonnement est échu depuis le " . $agency->next_billing_at->format('d/m/Y') . ". Régularisez sous {$grace} jours pour éviter la suspension.",
+                    title: 'Votre abonnement est terminé depuis le ' . $agency->next_billing_at->format('d/m/Y'),
+                    body:  'Vous pouvez encore travailler jusqu\'au ' . $agency->next_billing_at->copy()->addDays($grace)->format('d/m/Y') . '. Après cette date, le compte sera suspendu si l\'abonnement n\'est pas payé.',
                     url:   '/agency/abonnement',
                     agencyId: $agency->id,
                 );
@@ -92,8 +92,8 @@ class ScanSubscriptions extends Command
                 $agency->update(['status' => Agency::STATUS_SUSPENDED]);
                 NotificationService::notifyAdmins(
                     type:  'subscription_suspended',
-                    title: 'Compte suspendu',
-                    body:  "Faute de règlement, votre compte est suspendu. Renouvelez votre abonnement pour le réactiver.",
+                    title: "Compte suspendu : l'abonnement n'a pas été payé",
+                    body:  "Votre équipe n'a plus accès à Hironda, mais vos données sont gardées. Le compte rouvre dès que l'abonnement est payé.",
                     url:   '/agency/abonnement',
                     agencyId: $agency->id,
                 );
@@ -119,8 +119,8 @@ class ScanSubscriptions extends Command
                     type:  $type,
                     title: $fini ? 'Votre essai gratuit est terminé' : 'Votre essai gratuit se termine bientôt',
                     body:  $fini
-                        ? 'Choisissez votre formule pour retrouver l\'accès complet. Vos données sont conservées.'
-                        : 'Votre essai se termine le ' . $agency->trial_ends_at->format('d/m/Y') . '. Choisissez votre formule pour continuer sans interruption.',
+                        ? "Vous pouvez encore tout consulter, mais plus rien enregistrer. Choisissez une formule pour reprendre : vos données sont gardées."
+                        : 'Il se termine le ' . $agency->trial_ends_at->format('d/m/Y') . '. Après cette date, vous pourrez consulter vos données mais plus rien enregistrer. Choisissez une formule pour continuer.',
                     url:   '/agency/abonnement',
                     agencyId: $agency->id,
                 );
