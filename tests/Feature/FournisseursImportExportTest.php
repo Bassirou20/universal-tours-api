@@ -164,6 +164,29 @@ class FournisseursImportExportTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function suppliers_are_found_by_city(): void
+    {
+        $this->fournisseur(['nom' => 'Les Lauriers Fictifs', 'type' => 'hotels', 'telephone' => '33 800 00 00', 'description' => "Saly.\nContact : Exemple"]);
+        $this->fournisseur(['nom' => 'Résidence Test Saly', 'type' => 'hotels', 'description' => 'Saly']);
+        $this->fournisseur(['nom' => 'Hôtel Fictif', 'type' => 'hotels', 'description' => 'Kédougou. 100 % prépayé']);
+        $noms = fn (string $s) => array_column($this->getJson('/api/fournisseurs?search=' . urlencode($s))->assertOk()->json('data'), 'nom');
+
+        $this->assertSame(['Les Lauriers Fictifs', 'Résidence Test Saly'], $noms('saly'), 'La ville est lue dans la note, sans la casse.');
+        $this->assertSame(['Hôtel Fictif'], $noms('kedougou'), 'Les accents ne comptent pas.');
+        $this->assertSame(['Les Lauriers Fictifs'], $noms('saly exemple'), 'Tous les mots doivent y être.');
+        $this->assertSame(['Les Lauriers Fictifs'], $noms('33 800 00 00'));
+        $this->assertSame(['Hôtel Fictif'], $noms('%'), 'Un pour cent tapé est un vrai caractère.');
+        $this->assertCount(3, $noms('  '));
+
+        // L'export suit la même recherche
+        $lignes = $this->lire($this->get('/api/fournisseurs/export?search=saly')->assertOk()->streamedContent());
+        $this->assertSame(['Les Lauriers Fictifs', 'Résidence Test Saly'], array_column(array_slice($lignes, 1), 0));
+
+        // Le formulaire d'un hôtel reçoit la note pour chercher par ville
+        $this->assertSame('Saly. Contact : Exemple', collect($this->getJson('/api/reservations/fournisseurs?vente=hotel')->assertOk()->json('data'))->firstWhere('nom', 'Les Lauriers Fictifs')['note']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function the_template_has_the_import_columns_and_types_are_recognised(): void
     {
         $modele = $this->get('/api/fournisseurs/import/modele')->assertOk()->streamedContent();

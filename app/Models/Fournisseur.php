@@ -97,7 +97,7 @@ class Fournisseur extends Model
             }
             $ancien = trim((string) $f->getOriginal('nom'));
             $nouveau = trim((string) $f->nom);
-            foreach ([Reservation::class, DemandeVisa::class] as $vente) {
+            foreach ([Reservation::class, DemandeVisa::class, DepartPrestation::class] as $vente) {
                 $vente::withoutGlobalScopes()->where('agency_id', $f->agency_id)->where('fournisseur_id', $f->id)
                     ->update(['fournisseur_nom' => mb_substr($nouveau, 0, 150)]);
             }

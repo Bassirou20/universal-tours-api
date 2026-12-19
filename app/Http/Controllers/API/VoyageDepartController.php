@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Agency;
+use App\Models\DepartPrestation;
 use App\Models\Inscription;
 use App\Models\User;
 use App\Models\Voyage;
@@ -11,6 +12,9 @@ use App\Models\VoyageDepart;
 use App\Models\VoyageTarif;
 use App\Services\Echeancier;
 use App\Services\NotificationService;
+use App\Services\PrestationsDepart;
+use App\Services\VoyageursDepart;
+use App\Support\FactureFilters;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -49,12 +53,14 @@ class VoyageDepartController extends Controller
             ->withCount(['inscriptions as en_attente' => fn ($i) => $i->where('statut', Inscription::ATTENTE)])
             ->withSum(['inscriptions as du' => fn ($i) => $i], 'montant_du')
             ->selectSub($this->sqlPaye(), 'paye')
+            ->withCount(['prestations' => fn ($p) => $p->actives(), 'prestations as prestations_ok' => fn ($p) => $p->actives()->where('depart_prestations.statut', DepartPrestation::RESERVEE)])
             ->paginate(min(100, max(1, (int) $request->get('per_page', 20))));
 
         $page->getCollection()->transform(fn (VoyageDepart $d) => array_merge(VoyageController::resumeDepart($d), [
             'voyage' => $d->voyage?->only(['id', 'nom', 'categorie', 'duree', 'sur_mesure']),
             'vendu'  => round((float) $d->du, 2),
             'reste'  => round(max(0, (float) $d->du - (float) $d->paye), 2),
+            'production' => ['total' => (int) $d->prestations_count, 'reservees' => (int) $d->prestations_ok],
         ]));
 
         return response()->json(array_merge($page->toArray(), ['counts' => $counts]));
@@ -185,6 +191,7 @@ class VoyageDepartController extends Controller
             'date_retour' => ['sometimes', 'nullable', 'date', 'after_or_equal:date_depart'],
             'date_limite' => ['sometimes', 'nullable', 'date', 'before_or_equal:date_depart'],
             'rendez_vous' => ['sometimes', 'nullable', 'string', 'max:190'],
+            'contact_sur_place' => ['sometimes', 'nullable', 'string', 'max:190'],
             'places'      => ['sometimes', 'nullable', 'integer', 'min:1', 'max:5000'],
             'statut'      => ['sometimes', 'in:ouvert,ferme'],
             'prive'       => ['sometimes', 'boolean'],
@@ -212,6 +219,15 @@ class VoyageDepartController extends Controller
         return $data;
     }
 
+    /** Ce que ce client doit payer ensuite, quand il paie en plusieurs fois. */
+    private static function prochaineEcheance(Inscription $i): ?array
+    {
+        $f = $i->statut === Inscription::INSCRIT ? $i->factures->whereNotIn('statut', FactureFilters::INACTIVES)->first() : null;
+        $e = $f ? collect(Echeancier::etats($f, (float) $i->paye_calc))->firstWhere('etat', '!=', 'payee') : null;
+
+        return $e ? ['date' => $e['date'], 'montant' => $e['reste'], 'en_retard' => $e['etat'] === 'en_retard'] : null;
+    }
+
     private function sqlPaye(): \Closure
     {
         return fn ($q) => $q->from('paiements')->join('factures', 'factures.id', '=', 'paiements.facture_id')
@@ -228,18 +244,22 @@ class VoyageDepartController extends Controller
             ->with(['voyage.tarifs'])->firstOrFail();
 
         $inscriptions = $d->inscriptions()->select('inscriptions.*')->selectRaw(Inscription::SQL_PAYE . ' as paye_calc')
-            ->with(['client:id,nom,prenom,telephone,deleted_at', 'lignes', 'voyageurs:id,inscription_id,position,nom,prenom'])
-            ->orderByRaw("field(statut, 'inscrit', 'attente', 'annulee')")->orderBy('id')->get()
-            ->map(fn (Inscription $i) => InscriptionController::ligne($i));
+            ->with(['client:id,nom,prenom,telephone,date_naissance,passeport_numero,passeport_expiration,deleted_at', 'lignes', 'voyageurs', 'factures.echeances'])
+            ->orderByRaw("field(statut, 'inscrit', 'attente', 'annulee')")->orderBy('id')->get();
+        $voyageurs = VoyageursDepart::parInscription($d, $inscriptions);
+        $inscriptions = collect($inscriptions->all())->map(fn (Inscription $i) => InscriptionController::ligne($i) + ['prochaine_echeance' => self::prochaineEcheance($i)]);
 
         $vendu = round((float) $inscriptions->sum('montant_du'), 2);
         $encaisse = round((float) $inscriptions->sum('paye'), 2);
         $module = Agency::find($d->agency_id)?->hasModule('suppliers_expenses') ?? false;
         $depenses = $module ? $d->depenses()->orderByDesc('date_depense')->get(['id', 'date_depense', 'categorie', 'libelle', 'fournisseur_nom', 'montant', 'statut']) : collect();
         $couts = round((float) $depenses->sum('montant'), 2);
+        $prestations = collect($d->prestations()->with(['depense', 'inscription.client'])->orderByRaw('date_debut is null')->orderBy('date_debut')->orderBy('heure')->orderBy('id')->get()->all())
+            ->map(fn (DepartPrestation $p) => PrestationsDepart::presenter($p, $module));
+        $modele = $prestations->isEmpty() ? PrestationsDepart::departModele($d) : null;
 
         return array_merge(VoyageController::resumeDepart($d), [
-            'voyage'           => $d->voyage?->only(['id', 'nom', 'categorie', 'destination', 'duree', 'actif', 'sur_mesure']),
+            'voyage'           => $d->voyage?->only(['id', 'nom', 'categorie', 'destination', 'duree', 'actif', 'sur_mesure', 'passeport_requis']),
             'tarifs'           => $d->voyage?->tarifs->map(fn ($t) => $t->only(['id', 'libelle', 'personnes', 'actif']) + ['prix' => $d->prixDe($t), 'prix_base' => $t->prix])->values() ?? [],
             'motif_annulation' => $d->motif_annulation,
             'inscriptions'     => $inscriptions->values(),
@@ -249,6 +269,13 @@ class VoyageDepartController extends Controller
             ],
             'depenses'         => $depenses,
             'module_depenses'  => $module,
+            'voyageurs'        => $voyageurs,
+            'prestations'      => $prestations,
+            // Ce qui peut être repris sans rien retaper
+            'reprise'          => [
+                'couts'     => $module ? PrestationsDepart::coutsSansPrestation($d)->count() : 0,
+                'precedent' => $modele ? ['date_depart' => $modele->date_depart->toDateString(), 'nombre' => $modele->prestations()->whereNull('inscription_id')->count()] : null,
+            ],
         ]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Cotation;
+use App\Services\TachesAuto;
 use Illuminate\Console\Command;
 
 /**
@@ -17,13 +18,15 @@ class ExpirerCotations extends Command
 
     public function handle(): int
     {
-        $n = Cotation::query()->withoutGlobalScopes()
+        $ids = Cotation::query()->withoutGlobalScopes()
             ->whereNull('deleted_at')
             ->where('statut', 'envoyee')
             ->whereNull('inscription_id')->whereNull('reservation_id')
             ->whereNotNull('valide_jusqu_au')
             ->whereDate('valide_jusqu_au', '<', now()->toDateString())
-            ->update(['statut' => 'expiree', 'updated_at' => now()]);
+            ->pluck('id')->all();
+        $n = $ids ? Cotation::query()->withoutGlobalScopes()->whereKey($ids)->update(['statut' => 'expiree', 'updated_at' => now()]) : 0;
+        TachesAuto::cotationsExpirees($ids); // plus rien à relancer : le prix est à revoir
 
         $this->info("{$n} cotation(s) expirée(s).");
 

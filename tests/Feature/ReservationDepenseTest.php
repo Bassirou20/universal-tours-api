@@ -226,7 +226,7 @@ class ReservationDepenseTest extends TestCase
             'email' => 'agent-' . Str::lower(Str::random(10)) . '@test.local', 'password' => Hash::make('password'),
         ]);
         $this->actingAs($agent, 'sanctum');
-        $f = fn ($x) => ['id' => $x->id, 'nom' => $x->nom, 'type' => $x->type];
+        $f = fn ($x) => ['id' => $x->id, 'nom' => $x->nom, 'type' => $x->type, 'note' => null];
         // Un billet : les fournisseurs de billets, et ceux sans type
         $this->getJson('/api/reservations/fournisseurs?vente=billet_avion')->assertOk()
             ->assertExactJson(['data' => [$f($senegal), $f($zeta)]]);

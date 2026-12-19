@@ -147,9 +147,9 @@ class PaiementPlusieursModesTest extends TestCase
             'Owner N', '450.000 550.000 1.000.000', $f->numero, $r->reference] as $attendu) {
             $this->assertStringContainsString($attendu, $texte);
         }
-        // Pas de cachet enregistré : un cachet rond au nom de l'agence
-        $this->assertStringStartsWith('data:image/png;base64,', (string) $vars['cachet']);
-        $this->assertStringContainsString($vars['cachet'], $html);
+        // Pas de cachet enregistré : la place reste vide, on n'en dessine pas
+        $this->assertNull($vars['cachet']);
+        $this->assertStringNotContainsString('class="cachet"', $html);
         $this->get("/api/paiements/{$l[1]->id}/recu")->assertOk()->assertHeader('content-type', 'application/pdf');
 
         // Sur son lien de suivi, le client voit un seul versement

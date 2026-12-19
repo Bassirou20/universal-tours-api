@@ -202,6 +202,7 @@ class InscriptionService
                 self::complet($cible, $ins->nb_places);
             }
             $ins->update(['depart_id' => $departId]);
+            PrestationsDepart::suivreInscription($ins, $departId);
         });
         self::prevenirListeAttente($i, $ancien);
 
@@ -519,7 +520,7 @@ class InscriptionService
         $gardes = [];
         foreach ($voyageurs as $i => $v) {
             $id = (int) ($v['id'] ?? 0);
-            $champs = array_intersect_key($v, array_flip(['nom', 'prenom', 'telephone', 'date_naissance', 'passeport_numero', 'remarques'])) + ['position' => $i];
+            $champs = array_intersect_key($v, array_flip(['nom', 'prenom', 'telephone', 'date_naissance', 'nationalite', 'passeport_numero', 'passeport_expiration', 'remarques'])) + ['position' => $i];
             if ($id && $existants->has($id)) {
                 $existants[$id]->update($champs);
                 $gardes[] = $id;

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  */
 class ClientFusion
 {
-    /** Toutes les tables qui portent un client. */
+    /** Les dossiers d'un client (ses tâches suivent aussi, sans compter comme un dossier). */
     public const TABLES = ['reservations', 'demandes_visa', 'inscriptions', 'cotations', 'client_avoirs', 'evisa_documents', 'dossiers'];
 
     public static function fusionner(Client $garde, Client $absorbe): array
@@ -27,6 +27,7 @@ class ClientFusion
             foreach (self::TABLES as $table) {
                 $deplaces += DB::table($table)->where('agency_id', $g->agency_id)->where('client_id', $a->id)->update(['client_id' => $g->id]);
             }
+            DB::table('taches')->where('agency_id', $g->agency_id)->where('client_id', $a->id)->update(['client_id' => $g->id]);
             $neuf = [];
             foreach (['prenom', 'email', 'telephone', 'adresse', 'pays', 'date_naissance', 'passeport_numero', 'passeport_expiration'] as $k) {
                 if (blank($g->{$k}) && filled($a->{$k})) {

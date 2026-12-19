@@ -163,13 +163,20 @@ class CachetAgenceTest extends TestCase
             'cotation' => $cotation, 'calcul' => $cotation->calcul(), 'agency' => $this->agency->fresh(), 'logoPath' => null,
         ])->render();
 
-        // Sans cachet : la case vide habituelle
+        $recu = fn () => view('pdf.recu', \App\Support\RecuPdf::variables($this->agency->fresh(), [
+            'titre' => 'AVIS DE RECETTE', 'numero' => 'T-1', 'modes' => [], 'montant' => 50000, 'pieces' => [], 'client' => ['Reçu de', 'Client Cachet'],
+            'objet' => ['En règlement de', 'Séjour'], 'a_signer' => false, 'encaisseur' => null, 'date' => '19/12/2026', 'colonnes' => [],
+        ]))->render();
+
+        // Sans cachet : la case vide habituelle, et aucun cachet dessiné sur le reçu
         $this->assertStringContainsString('Signature &amp; cachet', $rendre());
+        $this->assertStringNotContainsString('class="cachet"', $recu());
 
         $this->post('/api/agency/me/cachet', ['cachet' => $this->photo()], ['Accept' => 'application/json'])->assertOk();
         $html = $rendre();
         $this->assertStringContainsString($this->agency->fresh()->cachetFilePath(), $html);
         $this->assertStringNotContainsString('Signature &amp; cachet', $html);
+        $this->assertStringContainsString('<div class="cachet"><img src="' . $this->agency->fresh()->cachetFilePath(), $recu());
 
         // Le PDF complet se fabrique avec l'image
         $this->get("/api/cotations/{$id}/pdf")->assertOk()->assertHeader('content-type', 'application/pdf');

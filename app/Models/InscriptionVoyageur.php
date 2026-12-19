@@ -11,7 +11,7 @@ class InscriptionVoyageur extends Model
 
     protected $table = 'inscription_voyageurs';
 
-    protected $fillable = ['agency_id', 'inscription_id', 'position', 'nom', 'prenom', 'telephone', 'date_naissance', 'passeport_numero', 'remarques'];
+    protected $fillable = ['agency_id', 'inscription_id', 'position', 'nom', 'prenom', 'telephone', 'date_naissance', 'nationalite', 'passeport_numero', 'passeport_expiration', 'remarques'];
 
-    protected $casts = ['date_naissance' => 'date:Y-m-d'];
+    protected $casts = ['date_naissance' => 'date:Y-m-d', 'passeport_expiration' => 'date:Y-m-d'];
 }

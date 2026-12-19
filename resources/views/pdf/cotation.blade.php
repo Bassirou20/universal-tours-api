@@ -12,24 +12,15 @@
     $date       = fn ($d) => $d ? \Carbon\Carbon::parse($d)->format('d/m/Y') : null;
     $client     = $cotation->client;
     $clientName = $client ? trim(($client->prenom ?? '') . ' ' . ($client->nom ?? '')) : null;
-    $pluriel    = fn (int $n, string $un, string $plusieurs) => $n . ' ' . ($n > 1 ? $plusieurs : $un);
-
-    // « 6 adultes dont 1 en chambre individuelle, 2 enfants » ; les gratuités comptent comme
-    // des adultes (le client ne voit pas qui voyage sans payer)
-    $A = (int) $calcul['pax_payants'] + (int) $calcul['gratuites']; $E = (int) $calcul['enfants']; $I = (int) $calcul['individuelles'];
-    $voyageurs = $E === 0 && $I === 0
-        ? $pluriel((int) $calcul['voyageurs'], 'voyageur', 'voyageurs')
-        : $pluriel($A, 'adulte', 'adultes') . ($I > 0 ? ' dont ' . $I . ' en chambre individuelle' : '') . ($E > 0 ? ', ' . $pluriel($E, 'enfant', 'enfants') : '');
+    // Mêmes phrases que la page en ligne : App\Services\Proposition
+    $voyageurs  = \App\Services\Proposition::voyageurs($calcul);
 
     $debut = $cotation->date_debut ? \Carbon\Carbon::parse($cotation->date_debut) : null;
     $fin   = $cotation->date_fin ? \Carbon\Carbon::parse($cotation->date_fin) : null;
-    $duree = $debut && $fin && $fin->gte($debut)
-        ? $pluriel((int) $debut->diffInDays($fin) + 1, 'jour', 'jours') . ', ' . $pluriel((int) $debut->diffInDays($fin), 'nuit', 'nuits')
-        : null;
+    $duree = \App\Services\Proposition::duree($cotation);
 
     $programme = collect((array) $cotation->programme)->values();
-    // Une ligne saisie = un point de la liste (les puces tapées à la main sont retirées)
-    $inclus = collect(preg_split('/\R/u', (string) $cotation->inclus))->map(fn ($l) => trim(preg_replace('/^\s*[-*•–]\s*/u', '', $l)))->filter()->values();
+    $inclus = collect(\App\Services\Proposition::inclus($cotation));
     $formules = $calcul['formules'] ?? [];
 @endphp
 <style>

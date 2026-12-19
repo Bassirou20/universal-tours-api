@@ -20,6 +20,7 @@ use App\Http\Controllers\API\NotificationController;
 use App\Http\Controllers\API\RappelController;
 use App\Http\Controllers\API\VoyageAfficheController;
 use App\Http\Controllers\API\VoyageController;
+use App\Http\Controllers\API\ProductionController;
 use App\Http\Controllers\API\VoyageDepartController;
 use App\Http\Controllers\API\AccessRequestController;
 use App\Http\Controllers\API\AgencyController;
@@ -89,6 +90,17 @@ Route::prefix('suivi/{token}')->middleware(['throttle:60,1,suivi', 'lien.suivi']
     });
 });
 
+// ── Proposition ouverte par le client (PUBLIC, sans compte) : programme, prix total, accord, question ──
+Route::prefix('proposition/{token}')->middleware(['throttle:60,1,proposition', 'lien.proposition'])->group(function () {
+    Route::get('/',      [\App\Http\Controllers\API\PropositionPubliqueController::class, 'show']);
+    Route::get('photo',  [\App\Http\Controllers\API\PropositionPubliqueController::class, 'photo']);
+    Route::get('pdf',    [\App\Http\Controllers\API\PropositionPubliqueController::class, 'pdf']);
+    Route::middleware('throttle:10,1,proposition-reponse')->group(function () {
+        Route::post('accepter',  [\App\Http\Controllers\API\PropositionPubliqueController::class, 'accepter']);
+        Route::post('questions', [\App\Http\Controllers\API\PropositionPubliqueController::class, 'question']);
+    });
+});
+
 // refresh devrait être dans auth:sanctum (sinon $request->user() = null)
 Route::middleware(['auth:sanctum'])->post('refresh', [AuthController::class, 'refresh']);
 
@@ -150,6 +162,10 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     // Envoyer un message (modèle ou texte libre) par e-mail au client, au nom de l'agence
     Route::post('clients/{client}/email', [\App\Http\Controllers\API\EmailClientController::class, 'envoyer'])->middleware('throttle:30,1');
 
+    // Tâches de l'équipe : tous les membres
+    Route::apiResource('taches', \App\Http\Controllers\API\TacheController::class)->except(['show'])->parameters(['taches' => 'tache']);
+    Route::post('taches/{tache}/faite', [\App\Http\Controllers\API\TacheController::class, 'faite']);
+
     // Produits
     Route::get('produits/export', [ProduitController::class, 'export']);
     Route::apiResource('produits', ProduitController::class);
@@ -183,6 +199,16 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::delete('departs/{depart}', [VoyageDepartController::class, 'destroy']);
     Route::post('departs/{depart}/annuler', [VoyageDepartController::class, 'annuler']);
     Route::get('departs/{depart}/liste', [VoyageDepartController::class, 'liste']);
+    // Production : prestations à réserver, bons d'échange, carnets et participants
+    Route::get('departs/{depart}/participants', [ProductionController::class, 'participants']);
+    Route::post('departs/{depart}/prestations', [ProductionController::class, 'store']);
+    Route::post('departs/{depart}/prestations/statut', [ProductionController::class, 'statuer']);
+    Route::post('departs/{depart}/prestations/reprendre', [ProductionController::class, 'reprendre']);
+    Route::put('prestations/{prestation}', [ProductionController::class, 'update']);
+    Route::delete('prestations/{prestation}', [ProductionController::class, 'destroy']);
+    Route::post('prestations/{prestation}/bon', [ProductionController::class, 'emettreBon']);
+    Route::get('prestations/{prestation}/bon', [ProductionController::class, 'bon']);
+    Route::get('inscriptions/{inscription}/carnet', [ProductionController::class, 'carnet']);
     Route::apiResource('inscriptions', InscriptionController::class)->only(['index', 'store', 'show', 'update'])->parameters(['inscriptions' => 'inscription']);
     Route::post('inscriptions/{inscription}/confirmer', [InscriptionController::class, 'confirmer']);
     Route::post('inscriptions/{inscription}/deplacer', [InscriptionController::class, 'deplacer']);
@@ -196,6 +222,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
         Route::get('dossiers/suggestions', [\App\Http\Controllers\API\DossierController::class, 'suggestions']);
         Route::post('dossiers/suggestions/ignorer', [\App\Http\Controllers\API\DossierController::class, 'ignorer']);
         Route::apiResource('dossiers', \App\Http\Controllers\API\DossierController::class);
+        Route::get('dossiers/{dossier}/carnet', [ProductionController::class, 'carnetDossier']);
         Route::get('dossiers/{dossier}/a-ajouter', [\App\Http\Controllers\API\DossierController::class, 'candidats']);
         Route::post('dossiers/{dossier}/elements', [\App\Http\Controllers\API\DossierController::class, 'ajouter']);
         Route::delete('dossiers/{dossier}/elements/{type}/{id}', [\App\Http\Controllers\API\DossierController::class, 'retirer'])->whereNumber('id');
@@ -235,6 +262,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
     Route::post('reservations/{reservation}/penalize',  [ReservationController::class, 'penalize']);
     Route::delete('penalites/{penalite}',               [ReservationController::class, 'penaliteDestroy']);
     Route::get('reservations/{reservation}/devis-pdf', [ReservationController::class, 'devisPdf']);
+    Route::get('reservations/{reservation}/bon', [ProductionController::class, 'bonReservation']);
 
     // Suivi client : lien, documents remis, justificatifs reçus. Formule Pro et plus (module
     // « suivi_client ») ; côté public, ResoudreLienSuivi coupe aussi les liens d'une agence sans ce module.
@@ -255,11 +283,13 @@ Route::middleware(['auth:sanctum', 'tenant', 'subscription', 'verified.email'])-
 
     // Cotations (voyages de groupe) et modèles réutilisables
     Route::get('cotations/prestations', [CotationController::class, 'prestations']);
+    Route::get('cotations/programmes', [CotationController::class, 'programmes']);
     Route::apiResource('cotations', CotationController::class);
     Route::post('cotations/{cotation}/photo', [CotationController::class, 'uploadPhoto']);
     Route::get('cotations/{cotation}/photo', [CotationController::class, 'showPhoto']);
     Route::delete('cotations/{cotation}/photo', [CotationController::class, 'deletePhoto']);
     Route::post('cotations/{cotation}/dupliquer', [CotationController::class, 'dupliquer']);
+    Route::post('cotations/{cotation}/lien', [CotationController::class, 'lien']);
     Route::post('cotations/{cotation}/convertir', [CotationController::class, 'convertir']);
     Route::get('cotations/{cotation}/pdf', [CotationController::class, 'pdf']);
 

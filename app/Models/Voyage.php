@@ -14,11 +14,18 @@ class Voyage extends Model
 {
     use BelongsToAgency, LogsActivity, SoftDeletes, GardeLeCreateur;
 
-    protected $fillable = ['agency_id', 'categorie', 'nom', 'destination', 'duree', 'accroche', 'description', 'inclus', 'conditions', 'actif', 'sur_mesure'];
+    protected $fillable = ['agency_id', 'categorie', 'nom', 'destination', 'duree', 'accroche', 'description', 'programme', 'inclus', 'conditions',
+        'infos_pratiques', 'passeport_requis', 'actif', 'sur_mesure'];
 
     protected $hidden = ['legacy_produit_id'];
 
-    protected $casts = ['actif' => 'boolean', 'sur_mesure' => 'boolean'];
+    protected $casts = ['actif' => 'boolean', 'sur_mesure' => 'boolean', 'passeport_requis' => 'boolean', 'programme' => 'array'];
+
+    /** Pèlerinages : le passeport est demandé sans que l'agence ait à le cocher. */
+    public static function demandePasseport(?string $categorie): bool
+    {
+        return in_array(mb_strtolower(trim((string) $categorie)), ['oumrah', 'omra', 'oumra', 'hajj'], true);
+    }
 
     public function tarifs(): HasMany
     {

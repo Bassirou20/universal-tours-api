@@ -7,7 +7,9 @@ use App\Mail\MessageClientMail;
 use App\Models\Agency;
 use App\Models\Client;
 use App\Models\Cotation;
+use App\Models\Dossier;
 use App\Models\Facture;
+use App\Models\Inscription;
 use App\Models\Paiement;
 use App\Models\Reservation;
 use Illuminate\Http\Request;
@@ -21,7 +23,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EmailClientController extends Controller
 {
-    private const PIECES = ['facture', 'recu', 'devis', 'cotation'];
+    private const PIECES = ['facture', 'recu', 'devis', 'cotation', 'carnet', 'carnet_dossier', 'bon_reservation'];
 
     public function envoyer(Request $request, Client $client)
     {
@@ -95,6 +97,21 @@ class EmailClientController extends Controller
                 $c = Cotation::findOrFail($id);
 
                 return ['proposition-' . ($c->reference ?: $c->id) . '.pdf', app(CotationController::class)->pdf($c)];
+            })(),
+            'carnet' => (function () use ($id) {
+                $x = Inscription::findOrFail($id);
+
+                return ["carnet-de-voyage-{$x->reference}.pdf", app(ProductionController::class)->carnet($x)];
+            })(),
+            'carnet_dossier' => (function () use ($id) {
+                $x = Dossier::findOrFail($id);
+
+                return ["carnet-de-voyage-{$x->reference}.pdf", app(ProductionController::class)->carnetDossier($x)];
+            })(),
+            'bon_reservation' => (function () use ($id) {
+                $x = Reservation::findOrFail($id);
+
+                return ['bon-' . ($x->reference ?: $x->id) . '.pdf', app(ProductionController::class)->bonReservation($x)];
             })(),
         };
 

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TachesAuto;
 use App\Traits\BelongsToAgency;
 use App\Traits\GardeLeCreateur;
 use App\Traits\LogsActivity;
@@ -44,6 +45,19 @@ class Inscription extends Model
     public function depart(): BelongsTo
     {
         return $this->belongsTo(VoyageDepart::class, 'depart_id')->withTrashed();
+    }
+
+    protected static function booted(): void
+    {
+        // Les carnets à envoyer et les nouvelles à prendre suivent les inscrits du départ
+        static::saved(function (Inscription $i) {
+            if (! $i->wasRecentlyCreated && ! $i->wasChanged(['statut', 'depart_id', 'client_id'])) {
+                return;
+            }
+            foreach (array_unique(array_filter([$i->depart_id, $i->getOriginal('depart_id')])) as $id) {
+                TachesAuto::depart(VoyageDepart::find($id));
+            }
+        });
     }
 
     public function client(): BelongsTo

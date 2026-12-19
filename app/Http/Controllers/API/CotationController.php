@@ -5,10 +5,13 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\Agency;
 use App\Models\Cotation;
+use App\Models\CotationLien;
 use App\Models\CotationLigne;
 use App\Models\Voyage;
 use App\Services\CotationDepenseService;
 use App\Services\InscriptionService;
+use App\Services\PrestationsDepart;
+use App\Services\Proposition;
 use App\Support\CotationReglages;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -29,7 +32,7 @@ class CotationController extends Controller
     public function index(Request $request)
     {
         $q = Cotation::query()
-            ->with(['client:id,nom,prenom,telephone', Cotation::AVEC_CREATEUR])
+            ->with(['client:id,nom,prenom,telephone', 'lien:id,cotation_id,derniere_ouverture', Cotation::AVEC_CREATEUR])
             ->withCount('lignes')
             ->creePar($request->integer('cree_par') ?: null);
 
@@ -111,13 +114,21 @@ class CotationController extends Controller
 
     /**
      * POST /cotations/{cotation}/dupliquer
-     * Corps : { client_id?: int|null, titre?: string } : repart d'une cotation existante.
+     * Repart d'une cotation existante : autre version pour le même client (dates, voyageurs),
+     * ou même voyage pour un autre client. Le prix est recalculé avec ce qui change.
      */
     public function dupliquer(Request $request, Cotation $cotation)
     {
         $data = $request->validate([
             'client_id' => ['sometimes', 'nullable', existsInTenant('clients')],
             'titre'     => ['sometimes', 'string', 'max:200'],
+            'date_debut'  => ['sometimes', 'nullable', 'date'],
+            'date_fin'    => ['sometimes', 'nullable', 'date', 'after_or_equal:date_debut'],
+            'pax_payants' => ['sometimes', 'integer', 'min:1', 'max:1000'],
+            'enfants'     => ['sometimes', 'integer', 'min:0', 'max:1000'],
+        ], [
+            'date_fin.after_or_equal' => 'La date de retour ne peut pas précéder la date de départ.',
+            'pax_payants.min'         => 'Il faut au moins 1 voyageur.',
         ]);
 
         $copy = DB::transaction(function () use ($cotation, $data) {
@@ -125,7 +136,13 @@ class CotationController extends Controller
             $copy->statut    = 'brouillon';
             $copy->titre     = $data['titre'] ?? $cotation->titre;
             $copy->client_id = array_key_exists('client_id', $data) ? $data['client_id'] : $cotation->client_id;
-            $copy->valide_jusqu_au = null; // l'ancienne date de validité n'a plus de sens
+            $copy->fill(array_intersect_key($data, array_flip(['date_debut', 'date_fin', 'pax_payants', 'enfants'])));
+            $copy->individuelles = min((int) $copy->individuelles, (int) $copy->pax_payants);
+            // L'ancienne date de validité n'a plus de sens : celle des réglages de l'agence repart d'aujourd'hui
+            $jours = CotationReglages::pour(current_agency())['validite_jours'];
+            $copy->valide_jusqu_au = $jours ? today()->addDays($jours) : null;
+            // Même client : une autre version du même devis. Autre client : un devis à part.
+            $copy->origine_id = $copy->client_id && $copy->client_id === $cotation->client_id ? ($cotation->origine_id ?? $cotation->id) : null;
             $copy->save();
             $this->assignReference($copy);
             // La copie a sa propre photo : retirer l'une ne retire pas l'autre
@@ -138,11 +155,19 @@ class CotationController extends Controller
                 }
             }
 
+            // Voyage plus long ou plus court : les coûts comptés sur toutes les nuits (ou tous les jours) suivent
+            $nuits = fn (Cotation $c) => $c->date_debut && $c->date_fin && $c->date_fin->gte($c->date_debut) ? (int) $c->date_debut->diffInDays($c->date_fin) : null;
+            [$avant, $apres] = [$nuits($cotation), $nuits($copy)];
             foreach ($cotation->lignes as $l) {
-                $copy->lignes()->create($l->only([
+                $ligne = $l->only([
                     'position', 'categorie', 'prestation', 'fournisseur', 'unite', 'quantite', 'cout_unitaire', 'devise',
                     'type', 'capacite', 'cout_enfant', 'cout_individuelle', 'formule', 'statut', 'note',
-                ]));
+                ]);
+                $plus = ['nuit' => 0, 'jour' => 1][$l->unite] ?? null;
+                if ($plus !== null && $avant !== null && $apres !== null && $avant !== $apres && (float) $l->quantite === (float) ($avant + $plus) && $apres + $plus > 0) {
+                    $ligne['quantite'] = $apres + $plus;
+                }
+                $copy->lignes()->create($ligne);
             }
             $copy->refreshPrix();
             return $copy;
@@ -204,7 +229,8 @@ class CotationController extends Controller
             $voyage = Voyage::create([
                 'categorie' => 'Sur mesure', 'nom' => mb_substr($nom, 0, 150), 'destination' => $cotation->destination ? mb_substr($cotation->destination, 0, 150) : null,
                 'duree' => count((array) $cotation->programme) ? mb_substr(count($cotation->programme) . ' jours', 0, 50) : null,
-                'description' => $this->programmeTexte($cotation),
+                'programme' => $cotation->programme ?: null,
+                'passeport_requis' => $cotation->lignes->contains('categorie', 'Visa'),
                 'inclus' => $cotation->inclus, 'conditions' => $cotation->conditions, 'actif' => false, 'sur_mesure' => true,
             ]);
             $depart = $voyage->departs()->create([
@@ -226,7 +252,10 @@ class CotationController extends Controller
                 'depart_id' => $depart->id, 'client_id' => $cotation->client_id, 'lignes' => $lignes, 'cle' => "cotation-{$cotation->id}",
                 'notes' => "Inscription issue de la cotation {$cotation->reference}.",
             ], (int) $cotation->agency_id, auth()->id());
-            $depenses = CotationDepenseService::creer($cotation, $depart, $inscription);
+            $parLigne = [];
+            $depenses = CotationDepenseService::creer($cotation, $depart, $inscription, $parLigne);
+            // Ce qui a été chiffré est maintenant à réserver
+            PrestationsDepart::depuisCotation($cotation, $depart, $parLigne);
             $cotation->update(['inscription_id' => $inscription->id, 'statut' => 'acceptee']);
             $cotation->refreshPrix();
 
@@ -257,6 +286,48 @@ class CotationController extends Controller
 
         $name = $cotation->reference ?: $cotation->id;
         return $pdf->stream("proposition-{$name}.pdf", ['Attachment' => false]);
+    }
+
+    /**
+     * POST /cotations/{cotation}/lien : le lien de la page du client (créé au besoin).
+     * `nouveau` : un autre lien, l'ancien ne s'ouvre plus.
+     */
+    public function lien(Request $request, Cotation $cotation)
+    {
+        return response()->json(CotationLien::pour($cotation, $request->boolean('nouveau'))->setRelation('cotation', $cotation)->presenter(), Response::HTTP_CREATED);
+    }
+
+    /**
+     * GET /cotations/programmes?q=
+     * Programmes déjà écrits (voyages et cotations), pour reprendre un jour ou tout le déroulé.
+     * Chaque mot cherché peut être dans le nom, la destination ou les jours, accents ignorés.
+     */
+    public function programmes(Request $request)
+    {
+        $plat = fn (string $s) => mb_strtolower(Str::ascii($s));
+        $mots = preg_split('/\s+/', $plat(trim((string) $request->get('q'))), -1, PREG_SPLIT_NO_EMPTY);
+        $saufCotation = $request->integer('sauf_cotation');
+        $saufVoyage = $request->integer('sauf_voyage');
+
+        $voyages = Voyage::query()->where('sur_mesure', false)->whereNotNull('programme')->whereKeyNot($saufVoyage)->orderByDesc('updated_at')->limit(200)
+            ->get(['id', 'nom', 'destination', 'programme', 'inclus', 'updated_at'])
+            ->map(fn (Voyage $v) => ['source' => 'voyage', 'id' => $v->id, 'titre' => $v->nom] + $v->only(['destination', 'programme', 'inclus', 'updated_at']));
+        $cotations = Cotation::query()->whereNotNull('programme')->whereKeyNot($saufCotation)->orderByDesc('updated_at')->limit(200)
+            ->get(['id', 'titre', 'destination', 'programme', 'inclus', 'updated_at'])
+            ->map(fn (Cotation $c) => ['source' => 'cotation', 'id' => $c->id, 'titre' => $c->titre] + $c->only(['destination', 'programme', 'inclus', 'updated_at']));
+
+        // Deux versions d'un même devis ont souvent le même déroulé : une seule suffit
+        $liste = $voyages->concat($cotations)->filter(fn ($p) => count((array) $p['programme']) > 0)
+            ->filter(function ($p) use ($mots, $plat) {
+                $texte = $plat($p['titre'] . ' ' . $p['destination'] . ' ' . collect((array) $p['programme'])->map(fn ($j) => ($j['titre'] ?? '') . ' ' . ($j['texte'] ?? ''))->implode(' '));
+
+                return collect($mots)->every(fn ($m) => str_contains($texte, $m));
+            })
+            ->sortByDesc('updated_at')->unique(fn ($p) => md5(json_encode($p['programme'])))->take(15)->values()
+            ->map(fn ($p) => ['jours' => array_values(array_map(fn ($j) => ['titre' => (string) ($j['titre'] ?? ''), 'texte' => (string) ($j['texte'] ?? '')], (array) $p['programme']))]
+                + array_diff_key($p, ['programme' => 1, 'updated_at' => 1]));
+
+        return response()->json(['data' => $liste]);
     }
 
     /**
@@ -366,18 +437,6 @@ class CotationController extends Controller
         return (string) ob_get_clean();
     }
 
-    /** « Jour 1 : Dakar – Saloum » suivi du texte, pour la fiche du voyage sur mesure. */
-    private function programmeTexte(Cotation $cotation): ?string
-    {
-        $jours = collect((array) $cotation->programme)->values()->map(function ($j, $i) {
-            $titre = trim((string) ($j['titre'] ?? ''));
-            $texte = trim((string) ($j['texte'] ?? ''));
-
-            return trim('Jour ' . ($i + 1) . ($titre !== '' ? " : {$titre}" : '') . ($texte !== '' ? "\n{$texte}" : ''));
-        });
-
-        return $jours->isEmpty() ? null : mb_substr($jours->implode("\n\n"), 0, 10000);
-    }
 
     /** Formules (deux ou plus, sinon aucune) et programme (jours non vides), tels qu'enregistrés. */
     private function normaliser(array $data): array
@@ -510,6 +569,16 @@ class CotationController extends Controller
     private function present(Cotation $cotation): array
     {
         $cotation->loadMissing(['client:id,nom,prenom,telephone,email', 'lignes', 'reservation:id,reference', 'inscription:id,reference', Cotation::AVEC_CREATEUR]);
-        return $cotation->toArray() + ['calcul' => $cotation->calcul()];
+        $cotation->loadMissing(['lien', 'reponses']);
+        $origine = $cotation->origine_id ?? $cotation->id;
+        $versions = Cotation::query()->whereKeyNot($cotation->id)->where(fn ($w) => $w->where('origine_id', $origine)->orWhere('id', $origine))
+            ->orderBy('id')->get(['id', 'reference', 'titre', 'statut', 'date_debut', 'date_fin', 'pax_payants', 'enfants', 'prix_total']);
+
+        return [
+            'lien'     => $cotation->lien?->setRelation('cotation', $cotation->withoutRelations())->presenter(),
+            'versions' => $versions->map(fn (Cotation $v) => $v->only(['id', 'reference', 'titre', 'statut', 'pax_payants', 'enfants', 'prix_total'])
+                + ['date_debut' => $v->date_debut?->toDateString(), 'date_fin' => $v->date_fin?->toDateString()])->all(),
+            'etat_client' => Proposition::etat($cotation),
+        ] + $cotation->toArray() + ['calcul' => $cotation->calcul()];
     }
 }

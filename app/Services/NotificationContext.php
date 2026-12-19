@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Agency;
+use App\Models\Cotation;
+use App\Models\CotationReponse;
 use App\Models\DemandeVisa;
 use App\Models\Facture;
 use App\Models\Inscription;
@@ -49,6 +51,7 @@ class NotificationContext
             $n->type === 'client_justificatif' => ! empty($d['reservation_id']) ? self::reservation($d) : self::visa($d),
             in_array($n->type, ['inscription_created', 'inscription_cancelled', 'inscription_sans_acompte'], true) => self::inscription($d),
             in_array($n->type, ['place_liberee', 'depart_annule'], true)     => self::depart($d),
+            in_array($n->type, ['proposition_acceptee', 'proposition_question'], true) => self::proposition($d),
             $n->type === 'daily_summary'                                    => self::recap($d, $n),
             $n->type === 'rappels'                                          => self::rappels(),
             $n->type === 'clients_a_relancer'                               => self::clientsARelancer(),
@@ -306,6 +309,39 @@ class NotificationContext
         ];
     }
 
+    /** Proposition en ligne : l'accord du client, ses questions, et où en est la cotation. */
+    private static function proposition(array $d): array
+    {
+        $c = isset($d['cotation_id']) ? Cotation::with(['client', 'reponses', 'inscription'])->find($d['cotation_id']) : null;
+        if (! $c) {
+            return self::introuvable("Cette cotation n'existe plus.");
+        }
+        $accord = $c->reponses->firstWhere('type', CotationReponse::ACCORD);
+        $questions = $c->reponses->where('type', CotationReponse::QUESTION)->take(5);
+
+        return [
+            'etat' => match (true) {
+                (bool) $c->inscription_id => ['tone' => 'green', 'message' => 'Inscription créée.'],
+                $c->statut === 'acceptee' => ['tone' => 'amber', 'message' => "Le client a accepté : il reste à créer son inscription."],
+                default => ['tone' => 'navy', 'message' => 'Le client a la proposition, pas encore acceptée.'],
+            },
+            'client' => self::client($c->client),
+            'sections' => [['titre' => "Proposition {$c->reference}", 'lignes' => array_values(array_filter([
+                self::ligne('Voyage', $c->titre),
+                self::ligne('Départ', self::date($c->date_debut)),
+                $accord ? self::ligne('Acceptée par', $accord->nom . ', le ' . $accord->created_at->format('d/m/Y à H:i')) : null,
+                $accord?->formule_nom ? self::ligne('Formule', $accord->formule_nom) : null,
+                self::ligne($accord ? 'Prix accepté' : 'Prix proposé', self::money($accord?->montant ?? $c->prix_total)),
+            ]))]],
+            'liste' => $questions->isEmpty() ? null : ['titre' => 'Questions du client', 'items' => $questions->map(fn ($q) => [
+                'titre' => $q->message, 'sous_titre' => $q->nom . ', le ' . $q->created_at->format('d/m/Y à H:i'), 'url' => null, 'tone' => null,
+            ])->values()->all()],
+            'liens' => $c->inscription_id
+                ? [['label' => "Ouvrir l'inscription", 'url' => "/inscriptions/{$c->inscription_id}"]]
+                : [['label' => 'Ouvrir la cotation', 'url' => "/cotations/{$c->id}"]],
+        ];
+    }
+
     private static function depart(array $d): array
     {
         $dep = isset($d['depart_id']) ? VoyageDepart::with('voyage')->find($d['depart_id']) : null;
@@ -442,6 +478,9 @@ class NotificationContext
             ...array_map(fn ($x) => ['titre' => $x['client'] ?? $x['reference'],
                 'sous_titre' => ($x['en_retard'] ? "Échéance du {$court($x['date'])} passée" : "Échéance le {$court($x['date'])}") . ", facture {$x['reference']}",
                 'valeur' => self::money($x['montant']), 'url' => $x['url'], 'tone' => $x['en_retard'] ? 'red' : 'amber'], $u['echeances'] ?? []),
+            ...array_map(fn ($x) => ['titre' => $x['detail'],
+                'sous_titre' => "Départ le {$court($x['date'])}, " . ($x['option'] ? ($x['option_passee'] ? 'option terminée le ' : "option jusqu'au ") . $court($x['option']) : 'prestations à réserver'),
+                'valeur' => "{$x['nombre']} sur {$x['total']}", 'url' => $x['url'], 'tone' => $x['option'] ? 'red' : 'amber'], $u['prestations'] ?? []),
             ...array_map(fn ($x) => ['titre' => $x['personne'], 'sous_titre' => ($x['expire_avant_depart'] ? 'Passeport expiré' : 'Passeport valable') . " jusqu'au {$court($x['expiration'])}, départ le {$court($x['date'])}",
                 'valeur' => null, 'url' => $x['url'], 'tone' => 'red'], $u['passeports']),
             ...array_map(fn ($x) => ['titre' => $x['client'] ?? $x['reference'], 'sous_titre' => "Devis pas confirmé, départ le {$court($x['date'])}",

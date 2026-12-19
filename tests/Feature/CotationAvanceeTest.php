@@ -221,6 +221,8 @@ class CotationAvanceeTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Test]
     public function sent_cotations_are_followed_up_then_expire(): void
     {
+        // Sans la tâche « Relancer » (voir TacheTest), la page Rappels s'en charge
+        Agency::find($this->agencyId)->update(['tache_reglages' => ['relance_cotation' => ['actif' => false, 'jours' => 3]]]);
         $creer = fn (array $o) => $this->postJson('/api/cotations', $this->base($o + ['lignes' => [['prestation' => 'Bus', 'type' => 'fixe', 'cout_unitaire' => 100000]]]))->json('id');
 
         $vieille = $creer(['titre' => 'Envoyée il y a 4 jours']);

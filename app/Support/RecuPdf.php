@@ -15,7 +15,7 @@ use Carbon\Carbon;
 
 /**
  * Tous les reçus de l'agence, sur le modèle de son carnet « Avis de recette » (choisi le
- * 2026-12-18) : paiement, remboursement, dépôt ou utilisation d'avoir. Toujours avec un cachet.
+ * 2026-12-18) : paiement, remboursement, dépôt ou utilisation d'avoir.
  */
 final class RecuPdf
 {
@@ -101,12 +101,12 @@ final class RecuPdf
         ];
     }
 
-    /** Vue remplie ; le cachet enregistré par l'agence, sinon un cachet rond à son nom. */
+    /** Vue remplie. Le cachet est celui que l'agence a enregistré : sans lui, la place reste vide (jamais de cachet dessiné). */
     public static function variables(?Agency $agency, array $recu): array
     {
         return [
             'r' => $recu, 'agency' => $agency, 'logoPath' => $agency?->logoFilePath(),
-            'cachet' => $agency?->cachetFilePath() ?? ($agency ? CachetRond::image($agency) : null),
+            'cachet' => $agency?->cachetFilePath(),
         ];
     }
 

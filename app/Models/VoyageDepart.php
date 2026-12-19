@@ -21,7 +21,7 @@ class VoyageDepart extends Model
     public const ANNULE = 'annule';
 
     protected $fillable = [
-        'agency_id', 'voyage_id', 'date_depart', 'date_retour', 'rendez_vous', 'places', 'date_limite',
+        'agency_id', 'voyage_id', 'date_depart', 'date_retour', 'rendez_vous', 'contact_sur_place', 'places', 'date_limite',
         'statut', 'prive', 'prix', 'plan_paiement', 'notes', 'annule_le', 'motif_annulation',
     ];
 
@@ -50,6 +50,26 @@ class VoyageDepart extends Model
     public function depenses(): HasMany
     {
         return $this->hasMany(Depense::class, 'depart_id');
+    }
+
+    /** Ce qu'il faut réserver pour ce départ : voir App\Services\PrestationsDepart. */
+    public function prestations(): HasMany
+    {
+        return $this->hasMany(DepartPrestation::class, 'depart_id');
+    }
+
+    protected static function booted(): void
+    {
+        // Départ supprimé (il n'a aucun inscrit) : ses coûts prévus et pas payés ne sont plus dus
+        static::deleted(fn (VoyageDepart $d) => Depense::withoutGlobalScopes()->where('agency_id', $d->agency_id)->where('depart_id', $d->id)
+            ->where('source', \App\Services\PrestationsDepart::SOURCE)->where('statut', 'en_attente')->get()->each->delete());
+        static::deleted(fn (VoyageDepart $d) => \App\Services\TachesAuto::depart($d));
+        // Départ déplacé ou annulé : les tâches automatiques suivent
+        static::updated(function (VoyageDepart $d) {
+            if ($d->wasChanged(['date_depart', 'date_retour', 'statut'])) {
+                \App\Services\TachesAuto::depart($d);
+            }
+        });
     }
 
     /** Places occupées, recomptées dans la base (jamais un compteur stocké). */

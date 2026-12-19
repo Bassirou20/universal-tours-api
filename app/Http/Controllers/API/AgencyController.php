@@ -7,6 +7,7 @@ use App\Models\Agency;
 use App\Models\ActivityLog;
 use App\Support\CachetImage;
 use App\Support\CotationReglages;
+use App\Support\TacheReglages;
 use App\Support\VoyageReglages;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -48,6 +49,7 @@ class AgencyController extends Controller
             'days_left_in_trial' => $agency->daysLeftInTrial(),
             'has_cachet'         => filled($agency->cachet_path),
             'cotation_reglages'  => CotationReglages::pour($agency),
+            'tache_reglages'     => TacheReglages::pour($agency),
             'voyage_reglages'    => VoyageReglages::pour($agency),
             'plan_limits'        => [
                 'max_users'     => $agency->userLimit(),
@@ -94,7 +96,8 @@ class AgencyController extends Controller
                 'sometimes', 'required', 'string', 'size:7',
                 'regex:/^#[0-9A-Fa-f]{6}$/',
             ],
-        ] + CotationReglages::regles() + VoyageReglages::regles(), [
+        ] + CotationReglages::regles() + VoyageReglages::regles() + TacheReglages::regles(), [
+            'tache_reglages.*.jours.*' => 'Tâches : indiquez un nombre de jours entre 0 et 60.',
             'voyage_reglages.categories.min' => 'Voyages : gardez au moins une catégorie.',
             'voyage_reglages.delai_heures.*' => 'Voyages : indiquez un délai entre 0 et 720 heures.',
             'tva_taux.*' => 'TVA : indiquez un taux entre 0,01 et 50 %.',
@@ -112,6 +115,10 @@ class AgencyController extends Controller
             $r = $data['cotation_reglages'];
             abort_if($r['gain_mode'] === 'pct' && (float) $r['gain_valeur'] > 500, 422, 'Cotations : le pourcentage de gain ne peut pas dépasser 500 %.');
             $data['cotation_reglages'] = CotationReglages::pour($agency->replicate()->forceFill(['cotation_reglages' => $r]));
+        }
+
+        if (isset($data['tache_reglages'])) {
+            $data['tache_reglages'] = TacheReglages::pour($agency->replicate()->forceFill(['tache_reglages' => $data['tache_reglages'] + TacheReglages::pour($agency)]));
         }
 
         if (isset($data['voyage_reglages'])) {

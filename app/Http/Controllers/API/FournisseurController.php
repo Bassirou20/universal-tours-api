@@ -51,12 +51,11 @@ class FournisseurController extends Controller
             $type === 'aucun' ? $q->whereNull('type') : $q->where('type', $type);
         }
 
-        if ($search = $request->get('search')) {
-            $q->where(function ($qq) use ($search) {
-                $qq->where('nom', 'like', "%$search%")
-                   ->orWhere('email', 'like', "%$search%")
-                   ->orWhere('telephone', 'like', "%$search%");
-            });
+        // Chaque mot doit se trouver quelque part : « lodge saloum » trouve un lodge dont la note dit Sine Saloum
+        foreach (array_slice(preg_split('/\s+/u', trim((string) $request->get('search')), -1, PREG_SPLIT_NO_EMPTY), 0, 8) as $mot) {
+            $like = '%' . addcslashes($mot, '%_\\') . '%';
+            $q->where(fn ($qq) => $qq->where('nom', 'like', $like)->orWhere('email', 'like', $like)
+                ->orWhere('telephone', 'like', $like)->orWhere('description', 'like', $like));
         }
 
         return $q;

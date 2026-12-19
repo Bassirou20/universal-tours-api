@@ -3,12 +3,14 @@
 namespace App\Models;
 
 use App\Services\CotationCalculator;
+use App\Services\TachesAuto;
 use App\Traits\BelongsToAgency;
 use App\Traits\GardeLeCreateur;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Storage;
 
@@ -72,6 +74,13 @@ class Cotation extends Model
                 }
             }
         });
+        // Relancer, créer l'inscription… : les tâches suivent la vie de la cotation
+        static::saved(function (Cotation $c) {
+            if ($c->wasRecentlyCreated || $c->wasChanged(['statut', 'envoyee_le', 'client_id', 'titre', 'inscription_id'])) {
+                TachesAuto::cotation($c);
+            }
+        });
+        static::deleted(fn (Cotation $c) => TachesAuto::cotation($c));
     }
 
     /** Formules proposées : au moins deux, sinon la cotation n'a qu'un prix. */
@@ -112,6 +121,18 @@ class Cotation extends Model
     public function inscription(): BelongsTo
     {
         return $this->belongsTo(Inscription::class);
+    }
+
+    /** Lien de la page ouverte par le client. */
+    public function lien(): HasOne
+    {
+        return $this->hasOne(CotationLien::class);
+    }
+
+    /** Accord et questions du client, les plus récents d'abord. */
+    public function reponses(): HasMany
+    {
+        return $this->hasMany(CotationReponse::class)->orderByDesc('id');
     }
 
     public function lignes(): HasMany

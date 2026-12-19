@@ -11,10 +11,10 @@ class NotificationController extends Controller
 {
     /** Familles de types, pour filtrer la liste (ex. ?groupe=paiements). */
     private const GROUPES = [
-        'reservations' => ['reservation_created', 'reservation_confirmed', 'reservation_cancelled', 'penalty_applied', 'rappels', 'clients_a_relancer'],
+        'reservations' => ['reservation_created', 'reservation_confirmed', 'reservation_cancelled', 'penalty_applied', 'rappels', 'clients_a_relancer', 'taches_du_jour', 'tache_assignee'],
         'paiements'    => ['payment_received', 'invoice_paid', 'invoice_overdue', 'client_justificatif'],
         'visas'        => ['visa_created', 'visa_granted', 'visa_refused', 'client_piece'],
-        'voyages'      => ['inscription_created', 'inscription_cancelled', 'inscription_sans_acompte', 'place_liberee', 'depart_annule'],
+        'voyages'      => ['inscription_created', 'inscription_cancelled', 'inscription_sans_acompte', 'place_liberee', 'depart_annule', 'proposition_acceptee', 'proposition_question'],
         'compte'       => ['user_created', 'password_reset', 'subscription_activated', 'subscription_reminder',
                            'subscription_trial_ending', 'subscription_trial_ended',
                            'subscription_past_due', 'subscription_suspended', 'platform_announcement', 'daily_summary'],

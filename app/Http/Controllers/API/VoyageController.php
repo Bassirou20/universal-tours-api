@@ -116,7 +116,7 @@ class VoyageController extends Controller
     {
         $req = $creating ? 'required' : 'sometimes';
 
-        return $request->validate([
+        $data = $request->validate([
             'categorie'   => [$req, 'string', 'max:60'],
             'nom'         => [$req, 'string', 'max:150'],
             'destination' => ['sometimes', 'nullable', 'string', 'max:150'],
@@ -125,6 +125,11 @@ class VoyageController extends Controller
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'inclus'      => ['sometimes', 'nullable', 'string', 'max:5000'],
             'conditions'  => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'infos_pratiques'   => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'passeport_requis'  => ['sometimes', 'boolean'],
+            'programme'         => ['sometimes', 'nullable', 'array', 'max:60'],
+            'programme.*.titre' => ['nullable', 'string', 'max:150'],
+            'programme.*.texte' => ['nullable', 'string', 'max:3000'],
             'actif'       => ['sometimes', 'boolean'],
             'premier_depart'             => ['sometimes', 'nullable', 'array'],
             'premier_depart.date_depart' => ['nullable', 'date', 'after_or_equal:today'],
@@ -145,6 +150,19 @@ class VoyageController extends Controller
             'tarifs.*.prix.required'      => 'Chaque tarif doit avoir un prix.',
             'tarifs.*.personnes.required' => 'Indiquez combien de places prend chaque tarif.',
         ]);
+        if (array_key_exists('programme', $data)) {
+            // Les jours vides de la fin disparaissent ; un jour libre au milieu garde sa place
+            $jours = array_map(fn ($j) => ['titre' => trim((string) ($j['titre'] ?? '')), 'texte' => trim((string) ($j['texte'] ?? ''))], array_values((array) $data['programme']));
+            while ($jours && implode('', end($jours)) === '') {
+                array_pop($jours);
+            }
+            $data['programme'] = $jours ?: null;
+        }
+        if ($creating) {
+            $data['passeport_requis'] ??= Voyage::demandePasseport($data['categorie']);
+        }
+
+        return $data;
     }
 
     /** Un tarif déjà utilisé n'est jamais effacé : il est retiré de la vente. */
@@ -190,6 +208,7 @@ class VoyageController extends Controller
             'id' => $d->id, 'voyage_id' => $d->voyage_id,
             'date_depart' => $d->date_depart?->toDateString(), 'date_retour' => $d->date_retour?->toDateString(),
             'date_limite' => $d->date_limite?->toDateString(), 'rendez_vous' => $d->rendez_vous,
+            'contact_sur_place' => $d->contact_sur_place,
             'statut' => $d->statut, 'prive' => $d->prive, 'passe' => $d->estPasse(), 'prix' => (object) ((array) $d->prix), 'notes' => $d->notes,
             'plan_paiement' => array_values((array) ($d->plan_paiement ?? [])),
             'places' => $d->places, 'prises' => $prises,

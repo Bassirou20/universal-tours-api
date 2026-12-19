@@ -600,8 +600,9 @@ class ReservationController extends Controller
         $liste = Fournisseur::query()
             ->when($type, fn ($q) => $q->where(fn ($w) => $w->where('type', $type)->orWhereNull('type')
                 ->when($inclure > 0, fn ($w) => $w->orWhere('id', $inclure))))
-            ->get(['id', 'nom', 'type'])
-            ->map(fn (Fournisseur $f) => ['id' => $f->id, 'nom' => trim((string) $f->nom), 'type' => $f->type])
+            ->get(['id', 'nom', 'type', 'description'])
+            // La note (ville, contact) sert à retrouver un hôtel par sa ville
+            ->map(fn (Fournisseur $f) => ['id' => $f->id, 'nom' => trim((string) $f->nom), 'type' => $f->type, 'note' => Fournisseur::nomPropre($f->description) ?: null])
             ->filter(fn ($f) => $f['nom'] !== '')
             // Ordre alphabétique sans tenir compte des accents ni de la casse (« Sénégal » avant « Sunu »)
             ->sortBy(fn ($f) => mb_strtolower(\Illuminate\Support\Str::ascii($f['nom'])))

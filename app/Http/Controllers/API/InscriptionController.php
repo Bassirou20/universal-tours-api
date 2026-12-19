@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Inscription;
 use App\Models\Paiement;
 use App\Models\VoyageDepart;
+use App\Services\Carnet;
 use App\Services\InscriptionService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -152,7 +153,9 @@ class InscriptionController extends Controller
             'voyageurs.*.prenom'           => ['nullable', 'string', 'max:100'],
             'voyageurs.*.telephone'        => ['nullable', 'string', 'max:40'],
             'voyageurs.*.date_naissance'   => ['nullable', 'date', 'before:today'],
+            'voyageurs.*.nationalite'      => ['nullable', 'string', 'max:60'],
             'voyageurs.*.passeport_numero' => ['nullable', 'string', 'max:40'],
+            'voyageurs.*.passeport_expiration' => ['nullable', 'date'],
             'voyageurs.*.remarques'        => ['nullable', 'string', 'max:500'],
         ];
     }
@@ -191,13 +194,15 @@ class InscriptionController extends Controller
 
     private function present(Inscription $i): array
     {
-        $i->load(['client:id,nom,prenom,telephone,email,date_naissance,passeport_numero,deleted_at', 'depart.voyage', 'lignes', 'voyageurs', 'factures.paiements', 'dossier:id,reference,titre']);
+        $i->load(['client:id,nom,prenom,telephone,email,date_naissance,passeport_numero,passeport_expiration,deleted_at', 'depart.voyage', 'lignes', 'voyageurs', 'factures.paiements', 'dossier:id,reference,titre']);
         $facture = $i->factures->first();
         $paye = InscriptionService::paye($i);
 
         return array_merge($i->makeHidden(['factures', 'depart', 'createur'])->toArray(), [
             'depart'    => $i->depart ? VoyageController::resumeDepart($i->depart->loadSum(['inscriptions as prises' => fn ($q) => $q->where('statut', Inscription::INSCRIT)], 'nb_places'))
-                + ['voyage' => $i->depart->voyage?->only(['id', 'nom', 'categorie', 'destination', 'duree', 'inclus'])] : null,
+                + ['voyage' => $i->depart->voyage?->only(['id', 'nom', 'categorie', 'destination', 'duree', 'inclus', 'passeport_requis'])] : null,
+            // Ce que le carnet de voyage contient déjà, et ce qui reste à réserver
+            'carnet'    => $i->depart ? Carnet::etat($i) : null,
             'createur'  => Createur::de($i),
             'facture'   => $facture?->only(['id', 'numero', 'statut', 'montant_total', 'date_facture']),
             'paiements' => $facture ? $facture->paiements->sortByDesc('id')->values()->map->only(['id', 'montant', 'mode_paiement', 'reference', 'date_paiement', 'statut', 'notes'])->all() : [],

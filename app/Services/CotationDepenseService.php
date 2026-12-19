@@ -27,7 +27,8 @@ class CotationDepenseService
         'Transport' => 'transport', 'Transfert' => 'transport', 'Hébergement' => 'hotel_externe',
     ];
 
-    public static function creer(Cotation $cotation, VoyageDepart $depart, Inscription $inscription): int
+    /** @param array<int, int> $parLigne rempli avec la dépense créée pour chaque ligne de la cotation */
+    public static function creer(Cotation $cotation, VoyageDepart $depart, Inscription $inscription, array &$parLigne = []): int
     {
         // Sans le module Dépenses, l'agence ne pourrait ni les voir ni les régler
         if (! Agency::find($cotation->agency_id)?->hasModule('suppliers_expenses')) {
@@ -42,18 +43,22 @@ class CotationDepenseService
             if ($montant === null) {
                 continue; // ligne d'une autre formule
             }
-            $n += self::ajouter($cotation, $depart, $inscription, [
+            $depense = self::ajouter($cotation, $depart, $inscription, [
                 'libelle'         => $l->prestation,
                 'categorie'       => self::CATEGORIES[$l->categorie] ?? 'autre',
                 'fournisseur_nom' => $l->fournisseur,
                 'montant'         => $montant,
             ]);
+            if ($depense) {
+                $parLigne[$i] = $depense->id;
+                $n++;
+            }
         }
-        $n += self::ajouter($cotation, $depart, $inscription, [
+        $commission = self::ajouter($cotation, $depart, $inscription, [
             'libelle' => "Commission de l'apporteur", 'categorie' => 'autre', 'fournisseur_nom' => null, 'montant' => $calcul['commission'],
         ]);
 
-        return $n;
+        return $n + ($commission ? 1 : 0);
     }
 
     /** Inscription d'un voyage sur mesure annulée : on retire du départ ce qui n'a pas été payé. */
@@ -61,7 +66,7 @@ class CotationDepenseService
     {
         Depense::query()->withoutGlobalScopes()
             ->where('agency_id', $agencyId)->where('depart_id', $departId)
-            ->where('source', self::SOURCE)->where('statut', 'en_attente')
+            ->whereIn('source', [self::SOURCE, PrestationsDepart::SOURCE])->where('statut', 'en_attente')
             ->get()->each->delete();
     }
 
@@ -74,11 +79,11 @@ class CotationDepenseService
             ->get()->each->delete();
     }
 
-    private static function ajouter(Cotation $c, VoyageDepart $depart, Inscription $i, array $d): int
+    private static function ajouter(Cotation $c, VoyageDepart $depart, Inscription $i, array $d): ?Depense
     {
         $montant = round((float) $d['montant'], 2);
         if ($montant <= 0) {
-            return 0;
+            return null;
         }
         $depense = new Depense([
             'agency_id'       => $c->agency_id,
@@ -95,6 +100,6 @@ class CotationDepenseService
         $depense->source = self::SOURCE;
         $depense->save();
 
-        return 1;
+        return $depense;
     }
 }

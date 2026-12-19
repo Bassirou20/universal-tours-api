@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Client;
 use App\Models\Cotation;
 use App\Models\DemandeVisa;
+use App\Models\DepartPrestation;
 use App\Models\Facture;
 use App\Models\Inscription;
 use App\Models\Reservation;
@@ -22,6 +23,8 @@ use Illuminate\Support\Collection;
  *                 (après le départ si le retour n'est pas connu) ;
  *  - devis      : réservation encore en attente, départ dans 15 jours ou moins ;
  *  - visas      : visa pas encore décidé, départ dans 15 jours ou moins ;
+ *  - prestations : départ dans 30 jours avec des prestations pas encore réservées, ou option
+ *                 d'un fournisseur qui se termine dans 3 jours ou moins (ou déjà terminée) ;
  *  - cotations  : proposition envoyée sans réponse depuis 3 jours ou plus, encore valable ;
  *  - echeances  : paiement en plusieurs fois, une échéance pas payée qui tombe dans 7 jours
  *                 ou moins, ou déjà passée (l'agence prévient le client, rien ne part seul) ;
@@ -40,12 +43,14 @@ class Rappels
     public const JOURS_DEVIS = 15;
     public const JOURS_VISA = 15;
     public const JOURS_ECHEANCE = 7;
+    public const JOURS_PRESTATIONS = 30;
+    public const JOURS_OPTION = 3;
     public const JOURS_COTATION = Cotation::JOURS_RELANCE;
     public const FENETRE_RELANCE = 30;
     public const JOURS_SANS_VENTE = 90;
 
     /** Catégories de la notification quotidienne ; « relancer » part le lundi. */
-    public const URGENTS = ['reste', 'echeances', 'passeports', 'devis', 'visas', 'cotations'];
+    public const URGENTS = ['reste', 'echeances', 'prestations', 'passeports', 'devis', 'visas', 'cotations'];
 
     private const LIMITE = 500;
     private const LIMITE_RELANCE = 100;
@@ -70,6 +75,7 @@ class Rappels
         return [
             'reste'      => self::reste($proches, $aujourdhui),
             'echeances'  => self::echeances($aujourdhui),
+            'prestations' => self::prestations($aujourdhui),
             'passeports' => self::passeports($proches),
             'devis'      => self::devis($proches, $aujourdhui),
             'visas'      => self::visas($proches, $aujourdhui),
@@ -89,6 +95,7 @@ class Rappels
             'mois_validite' => self::MOIS_VALIDITE, 'jours_devis' => self::JOURS_DEVIS,
             'jours_visa' => self::JOURS_VISA, 'jours_echeance' => self::JOURS_ECHEANCE, 'fenetre_relance' => self::FENETRE_RELANCE,
             'jours_cotation' => self::JOURS_COTATION,
+            'jours_prestations' => self::JOURS_PRESTATIONS, 'jours_option' => self::JOURS_OPTION,
             'jours_sans_vente' => self::JOURS_SANS_VENTE,
         ];
     }
@@ -150,6 +157,47 @@ class Rappels
             ->values()->all();
     }
 
+    /**
+     * Une ligne par départ : ce qu'il reste à réserver chez les fournisseurs. Un départ sans
+     * inscrit n'est rappelé que pour une option qui se termine ; un voyage sur mesure sans
+     * personne (inscription annulée), jamais.
+     */
+    private static function prestations(Carbon $aujourdhui): array
+    {
+        $proche = $aujourdhui->copy()->addDays(self::JOURS_PRESTATIONS)->toDateString();
+        $option = $aujourdhui->copy()->addDays(self::JOURS_OPTION)->toDateString();
+        $aFaire = fn ($q) => $q->actives()->where('depart_prestations.statut', '!=', DepartPrestation::RESERVEE);
+        $inscrits = fn ($q) => $q->where('statut', Inscription::INSCRIT);
+
+        return VoyageDepart::query()
+            ->where('statut', '!=', VoyageDepart::ANNULE)->where('date_depart', '>=', $aujourdhui->toDateString())
+            ->whereHas('prestations', $aFaire)
+            ->where(fn ($w) => $w
+                ->where(fn ($d) => $d->where('date_depart', '<=', $proche)->whereHas('inscriptions', $inscrits))
+                ->orWhere(fn ($d) => $d->whereHas('prestations', fn ($p) => $aFaire($p)->where('option_jusqu_au', '<=', $option))
+                    ->where(fn ($v) => $v->whereHas('voyage', fn ($x) => $x->where('sur_mesure', false))->orWhereHas('inscriptions', $inscrits))))
+            ->with(['voyage', 'prestations' => fn ($q) => $q->actives()])
+            ->orderBy('date_depart')->orderBy('id')->limit(self::LIMITE)->get()
+            ->map(function (VoyageDepart $d) use ($aujourdhui, $option) {
+                $restent = $d->prestations->where('statut', '!=', DepartPrestation::RESERVEE);
+                $fin = $restent->map(fn ($p) => $p->option_jusqu_au?->toDateString())->filter(fn ($x) => $x && $x <= $option)->min();
+
+                return [
+                    'source' => 'depart', 'id' => $d->id, 'url' => "/departs/{$d->id}?onglet=prestations", 'reference' => null,
+                    'type' => 'prestations', 'date' => $d->date_depart->toDateString(), 'retour' => $d->date_retour?->toDateString(),
+                    'detail' => $d->voyage?->nom ?? 'Voyage', 'trajet' => null,
+                    ...self::client(null),
+                    // Une option qui arrive à sa fin prévient de nouveau
+                    'cle'           => "prestations:{$d->id}" . ($fin ? ":option:{$fin}" : ''),
+                    'nombre'        => $restent->count(),
+                    'total'         => $d->prestations->count(),
+                    'option'        => $fin,
+                    'option_passee' => $fin !== null && $fin < $aujourdhui->toDateString(),
+                ];
+            })
+            ->values()->all();
+    }
+
     /** Propositions envoyées depuis 3 jours ou plus, sans réponse, encore valables. */
     private static function cotations(Carbon $aujourdhui): array
     {
@@ -158,8 +206,10 @@ class Rappels
         return Cotation::query()
             ->where('statut', 'envoyee')->whereNull('inscription_id')->whereNull('reservation_id')
             ->whereNotNull('envoyee_le')->where('envoyee_le', '<=', $limite)
+            // Une tâche « Relancer » existe déjà : pas deux fois la même chose à faire
+            ->whereNotIn('id', \App\Models\Tache::query()->where('auto_type', 'relance_cotation')->whereNotNull('sujet_id')->select('sujet_id'))
             ->where(fn ($w) => $w->whereNull('valide_jusqu_au')->orWhereDate('valide_jusqu_au', '>=', $aujourdhui->toDateString()))
-            ->with(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom', 'telephone', 'passeport_expiration')])
+            ->with(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom', 'telephone', 'passeport_expiration'), 'lien'])
             ->orderBy('envoyee_le')->limit(self::LIMITE)->get()
             ->map(fn (Cotation $c) => [
                 'source' => 'cotation', 'id' => $c->id, 'url' => "/cotations/{$c->id}", 'reference' => $c->reference,
@@ -170,6 +220,7 @@ class Rappels
                 'montant'    => round((float) $c->prix_total, 2),
                 'jours'      => (int) $c->envoyee_le->copy()->startOfDay()->diffInDays($aujourdhui),
                 'expiration' => $c->valide_jusqu_au?->toDateString(),
+                'lien'       => $c->lien?->url(),
             ])
             ->values()->all();
     }
@@ -291,7 +342,7 @@ class Rappels
         $inscriptions = Inscription::query()
             ->select('inscriptions.*')
             ->when($avecReste, fn ($q) => $q->selectRaw(FactureFilters::sqlResteDe('inscription_id', 'inscriptions.id') . ' as reste_calc'))
-            ->with(['client' => $client, 'depart.voyage'])
+            ->with(['client' => fn ($q) => $client($q)->addSelect('date_naissance', 'passeport_numero'), 'depart.voyage', 'voyageurs', 'lignes'])
             ->where('statut', Inscription::INSCRIT)
             ->whereHas('depart', fn ($d) => $d->whereBetween('date_depart', [$de, $a])->where('statut', '!=', VoyageDepart::ANNULE))
             ->limit(self::LIMITE)->get()
@@ -302,7 +353,7 @@ class Rappels
                 'detail' => $i->depart?->voyage?->nom ?? 'Voyage', 'trajet' => null,
                 'reste' => (float) ($i->reste_calc ?? 0),
                 ...self::client($i->client),
-                'personnes' => self::personnesClient($i->client),
+                'personnes' => self::personnesInscription($i),
             ]);
 
         $visas = DemandeVisa::query()
@@ -374,6 +425,19 @@ class Rappels
         ];
     }
 
+    /** Les voyageurs saisis ; le client aussi, tant que la liste n'est pas complète sans lui. */
+    private static function personnesInscription(Inscription $i): array
+    {
+        $voyageurs = VoyageursDepart::de($i);
+        $dedans = $i->voyageurs->contains(fn ($v) => ClientIdentite::estLui($i->client, $v->prenom, $v->nom));
+        $liste = $voyageurs->map(fn ($v) => [
+            'nom' => trim("{$v['prenom']} {$v['nom']}"),
+            'expiration' => $v['passeport_expiration'] ? substr((string) $v['passeport_expiration'], 0, 10) : null,
+        ])->all();
+
+        return $dedans || $voyageurs->count() >= max(1, VoyageursDepart::attendus($i)) ? $liste : [...$liste, ...self::personnesClient($i->client)];
+    }
+
     private static function personnesClient(?Client $c): array
     {
         return $c ? [['nom' => trim("{$c->prenom} {$c->nom}"), 'expiration' => $c->passeport_expiration?->toDateString()]] : [];
@@ -394,6 +458,7 @@ class Rappels
     private const LIBELLES = [
         'reste'      => ['départ avec un reste à payer', 'départs avec un reste à payer'],
         'echeances'  => ['échéance à relancer', 'échéances à relancer'],
+        'prestations' => ['départ avec des prestations à réserver', 'départs avec des prestations à réserver'],
         'passeports' => ['passeport à vérifier', 'passeports à vérifier'],
         'devis'      => ['devis pas encore confirmé', 'devis pas encore confirmés'],
         'visas'      => ['visa pas encore obtenu', 'visas pas encore obtenus'],

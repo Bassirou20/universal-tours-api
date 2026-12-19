@@ -85,6 +85,7 @@ class Agency extends Model
         'language',
         'primary_color',
         'cotation_reglages',
+        'tache_reglages',
         'voyage_reglages',
         'doublons_ignores',
         'regroupements_ignores',
@@ -104,6 +105,7 @@ class Agency extends Model
 
     protected $casts = [
         'cotation_reglages' => 'array',
+        'tache_reglages' => 'array',
         'tva_active' => 'boolean',
         'facture_afficher_statut' => 'boolean',
         'tva_taux' => 'float',
