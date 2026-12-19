@@ -32,12 +32,13 @@ class AlerteErreur
             '',
             'Détail complet dans storage/logs. Les erreurs identiques des 30 prochaines minutes ne sont pas renvoyées.',
         ]);
+        // « always » : sans lui, Laravel abandonne l'envoi quand la requête ou la commande échoue
         defer(function () use ($dest, $texte, $e) {
             try {
                 Mail::raw($texte, fn ($m) => $m->to($dest)->subject('[Hironda] Erreur : ' . class_basename($e)));
             } catch (Throwable) {
                 // Pas d'alerte sur l'alerte
             }
-        });
+        }, always: true);
     }
 }

@@ -72,7 +72,7 @@ class VerifierProduction extends Command
         $ligne(is_link(public_path('storage')) || is_dir(public_path('storage')), 'lien public des logos', 'php artisan storage:link');
         $sauvegardes = glob(storage_path('app/sauvegardes/*.sql.gz*')) ?: [];
         $ligne($sauvegardes !== [] && max(array_map('filemtime', $sauvegardes)) > now()->subDays(2)->getTimestamp(), 'sauvegarde de moins de 2 jours', 'php artisan sauvegarde:base, puis le cron s\'en charge chaque nuit');
-        $ligne(filled(config('database.sauvegarde.disque')), 'copie des sauvegardes hors du serveur', 'SAUVEGARDE_DISQUE (un disque S3, FTP…)');
+        $ligne(filled(config('database.sauvegarde.disque')), 'copie des sauvegardes hors du serveur', 'sudo bash outils/configurer-sauvegarde.sh');
         $libre = @disk_free_space(storage_path()) ?: 0;
         $ligne($libre > 1024 ** 3, 'espace disque (' . round($libre / 1024 ** 3, 1) . ' Go libres)', 'gardez au moins 1 Go');
 

@@ -39,7 +39,7 @@ SANCTUM_EXPIRATION=43200       # durée maximale d'une connexion, en minutes (30
 SANCTUM_INACTIVITE_JOURS=14    # déconnexion après 14 jours sans usage
 
 MYSQLDUMP_PATH=mysqldump       # chemin de mysqldump si besoin
-SAUVEGARDE_DISQUE=             # un disque de config/filesystems.php hors du serveur (S3, FTP…)
+SAUVEGARDE_DISQUE=             # rempli par outils/configurer-sauvegarde.sh (voir « Sauvegardes »)
 
 GOOGLE_CLIENT_ID=              # connexion et inscription avec Google (voir plus bas) ; vide = boutons cachés
 ```
@@ -75,8 +75,8 @@ Une seule ligne dans le cron du serveur :
 
 Elle lance : les relances de factures (9 h), le résumé du soir (19 h), le suivi des places de
 voyages (chaque heure), les abonnements (8 h), les **rappels avant les départs (8 h 30)**, le
-ménage des notifications (dimanche), la **sauvegarde de la base (2 h)** et le ménage des
-connexions expirées.
+ménage des notifications (dimanche), la **sauvegarde de la base et des pièces (2 h)**, sa
+relecture complète (dimanche, 4 h 30) et le ménage des connexions expirées.
 
 Les rappels (`notifications:rappels`) n'ont pas de table à eux : ils sont calculés à la volée
 (les échéances lisent la table `facture_echeances`, voir plus bas). L'équipe n'est prévenue que s'il y a du nouveau, et les clients de l'an dernier à relancer
@@ -149,8 +149,8 @@ de cette version remplie de données : `php artisan migrate --force` passe d'un 
 - `php artisan migrate --force` ajoute la colonne `cachet_path` (migration
   `2026_12_08_000001_add_cachet_to_agencies`).
 - Les cachets sont rangés dans `storage/app/agency-cachets`, **hors du dossier public** : ce
-  dossier doit être accessible en écriture par PHP et **inclus dans les sauvegardes de fichiers**
-  (comme `storage/app/public` pour les logos). Ne jamais le relier au dossier `public`.
+  dossier doit être accessible en écriture par PHP ; `sauvegarde:base` le copie avec les autres
+  pièces (comme `storage/app/public` pour les logos). Ne jamais le relier au dossier `public`.
 - Le PHP du serveur a besoin de l'extension **GD** (déjà utilisée par les PDF) ; l'extension
   **exif** est conseillée (photos de téléphone remises à l'endroit).
 - Les photos peuvent peser 5 Mo : `upload_max_filesize` et `post_max_size` à 8M au moins, et
@@ -236,14 +236,50 @@ de cette version remplie de données : `php artisan migrate --force` passe d'un 
 
 ## Sauvegardes
 
-`php artisan sauvegarde:base` écrit une copie compressée dans `storage/app/sauvegardes`, gardée
-14 jours. **Une sauvegarde sur le même serveur ne protège pas d'une panne du serveur** :
-configurez `SAUVEGARDE_DISQUE` pour en envoyer une copie ailleurs, et testez une restauration
-de temps en temps :
+Chaque nuit à 2 h, `php artisan sauvegarde:base` écrit dans `storage/app/sauvegardes`, chiffrées
+avec `APP_KEY` et gardées 14 jours :
+
+- la base : `<base>-<date>.sql.gz.chiffre` ;
+- les pièces (documents des clients, logos, cachets, photos, affiches) :
+  `pieces-<date>-<empreinte>.zip.chiffre`, refaites seulement si un fichier a changé, et au moins
+  une fois par semaine. Tout `storage/app` est pris, sauf `sauvegardes` et `imports`.
+
+**Une sauvegarde sur le même serveur ne protège pas d'une panne du serveur.** Elle part donc aussi
+vers un espace extérieur ; une nuit ratée est rattrapée la suivante. Chaque dimanche,
+`sauvegarde:verifier` rapporte les dernières copies et les ouvre en entier. Tout échec est écrit
+dans le journal et envoyé à `PLATFORM_ALERT_EMAIL`.
+
+### Brancher l'espace extérieur (Backblaze B2)
+
+1. Créer un compte sur backblaze.com (région **EU Central**, elle ne se change plus ensuite) et y
+   activer la double vérification.
+2. « Buckets » > « Create a Bucket » : nom au choix, **Private**, **Object Lock : Enable**.
+3. Dans les réglages « Object Lock » de l'espace : durée par défaut **30 jours**. Pendant ce temps,
+   personne ne peut effacer une copie, même avec la clé du serveur.
+4. « Lifecycle Settings » > « Use custom lifecycle rules » : préfixe vide, cacher **60** jours après
+   l'envoi, effacer **1** jour après. Sans cette règle, les copies s'accumulent sans fin.
+5. « Application Keys » > « Add a New Application Key » : accès limité à cet espace, « Read and
+   Write ». La clé n'est montrée qu'une fois.
+6. Sur le serveur : `sudo bash outils/configurer-sauvegarde.sh`. Il demande l'adresse (« Endpoint »),
+   le nom de l'espace et la clé, fait le premier envoi, relit les copies et vérifie le verrou. Si
+   l'envoi échoue, les réglages d'avant sont remis.
+
+Garder hors du serveur, au même endroit sûr : `APP_KEY` et les accès au compte Backblaze. Sans
+`APP_KEY`, aucune copie n'est lisible.
+
+### Restaurer
 
 ```
-gunzip < sauvegarde.sql.gz | mysql -u ... nom_de_la_base
+php artisan sauvegarde:ouvrir                         # liste des copies, du serveur et de l'extérieur
+php artisan sauvegarde:ouvrir <copie>.sql.gz.chiffre --vers=/tmp/base.sql.gz
+gunzip < /tmp/base.sql.gz | mysql -u ... -p nom_de_la_base
+php artisan sauvegarde:ouvrir pieces-<...>.zip.chiffre --vers=/tmp/pieces.zip
+unzip /tmp/pieces.zip -d storage/app                  # puis : chown -R www-data:www-data storage/app
+rm /tmp/base.sql.gz /tmp/pieces.zip                   # ces deux fichiers sont lisibles par tous
 ```
+
+Serveur perdu : installer l'API sur un nouveau serveur, remettre dans le `.env` la **même**
+`APP_KEY` et les lignes `SAUVEGARDE_*`, puis suivre les commandes ci-dessus.
 
 ## Surveillance
 

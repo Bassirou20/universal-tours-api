@@ -42,14 +42,19 @@ class Kernel extends ConsoleKernel
             ->dailyAt('08:00')
             ->withoutOverlapping();
 
-        // Sauvegarde de la base chaque nuit, gardée 14 jours (et copiée ailleurs si SAUVEGARDE_DISQUE)
         // Cotations envoyées dont la validité est passée
         $schedule->command('cotations:expirer')
             ->dailyAt('00:30')
             ->withoutOverlapping();
 
+        // Base et pièces des clients chaque nuit, gardées 14 jours (et copiées ailleurs si SAUVEGARDE_DISQUE)
         $schedule->command('sauvegarde:base')
             ->dailyAt('02:00')
+            ->withoutOverlapping();
+
+        // Les dernières copies sont rapportées et relues en entier chaque dimanche
+        $schedule->command('sauvegarde:verifier')
+            ->weeklyOn(0, '04:30')
             ->withoutOverlapping();
 
         // Connexions expirées : effacées

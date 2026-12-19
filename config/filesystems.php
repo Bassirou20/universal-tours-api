@@ -56,6 +56,25 @@ return [
             'throw' => false,
         ],
 
+        // Copies de sécurité hors du serveur (Backblaze B2 ou tout hébergeur compatible S3).
+        // Ce disque sert quand SAUVEGARDE_DISQUE=sauvegarde ; voir DEPLOIEMENT.md.
+        'sauvegarde' => [
+            'driver' => 's3',
+            'key' => env('SAUVEGARDE_CLE_ID'),
+            'secret' => env('SAUVEGARDE_CLE'),
+            'bucket' => env('SAUVEGARDE_BUCKET'),
+            'endpoint' => env('SAUVEGARDE_ENDPOINT'),
+            // https://s3.eu-central-003.backblazeb2.com : la région est dans l'adresse
+            'region' => preg_match('#//s3\.([a-z0-9-]+)\.#', (string) env('SAUVEGARDE_ENDPOINT'), $m) ? $m[1] : 'us-east-1',
+            'use_path_style_endpoint' => true,
+            // Les en-têtes de contrôle récents d'Amazon sont refusés par d'autres hébergeurs
+            'request_checksum_calculation' => 'when_required',
+            'response_checksum_validation' => 'when_required',
+            'http' => ['connect_timeout' => 15, 'timeout' => 600],
+            'visibility' => 'private',
+            'throw' => true,
+        ],
+
     ],
 
     /*
