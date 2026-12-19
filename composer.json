@@ -32,7 +32,7 @@
         "laravel/tinker": "^2.10|^3.0",
         "mockery/mockery": "^1.6",
         "nunomaduro/collision": "^8.6",
-        "phpunit/phpunit": "^11.5"
+        "phpunit/phpunit": "^13.5"
     },
     "scripts": {
         "post-autoload-dump": [
