@@ -67,6 +67,7 @@ return [
     'contact' => [
         'telephones' => env('HIRONDA_TELEPHONES', '71 196 36 17 / 77 579 96 01'),
         'email' => env('HIRONDA_EMAIL_CONTACT', 'contact@hironda.com'),
+        'whatsapp' => env('HIRONDA_WHATSAPP', '+221 71 196 36 17'),
     ],
 
     'asset_url' => env('ASSET_URL'),

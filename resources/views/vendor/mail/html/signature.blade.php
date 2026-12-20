@@ -2,6 +2,7 @@
 @php
 $site = rtrim(config('app.frontend_url'), '/');
 $contact = config('app.contact.email');
+$whatsapp = trim((string) config('app.contact.whatsapp'));
 $telephones = collect(explode('/', (string) config('app.contact.telephones')))->map(fn ($t) => trim($t))->filter()->values();
 $lienTel = function (string $t) { $c = preg_replace('/\D/', '', $t); return 'tel:' . (strlen($c) === 9 ? '+221' . $c : '+' . $c); };
 @endphp
@@ -15,6 +16,9 @@ $lienTel = function (string $t) { $c = preg_replace('/\D/', '', $t); return 'tel
 Logiciel de gestion pour agences de voyage<br>
 @if($telephones->isNotEmpty())
 Tél. @foreach($telephones as $t)<a href="{{ $lienTel($t) }}">{{ $t }}</a>@if(! $loop->last) / @endif @endforeach<br>
+@endif
+@if($whatsapp !== '')
+WhatsApp <a href="https://wa.me/{{ preg_replace('/\D/', '', $whatsapp) }}">{{ $whatsapp }}</a><br>
 @endif
 <a href="{{ $site }}">{{ str_replace(['https://', 'http://'], '', $site) }}</a>@if($contact) · <a href="mailto:{{ $contact }}">{{ $contact }}</a>@endif
 </td>

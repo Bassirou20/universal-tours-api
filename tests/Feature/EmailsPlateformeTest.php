@@ -27,7 +27,7 @@ class EmailsPlateformeTest extends TestCase
     {
         parent::setUp();
         Tenant::reset();
-        config(['app.contact.telephones' => '71 196 36 17 / 77 579 96 01', 'app.contact.email' => 'contact@hironda.com']);
+        config(['app.contact.telephones' => '71 196 36 17 / 77 579 96 01', 'app.contact.email' => 'contact@hironda.com', 'app.contact.whatsapp' => '+221 71 196 36 17']);
 
         do {
             $prefix = strtoupper(Str::random(3));
@@ -52,6 +52,7 @@ class EmailsPlateformeTest extends TestCase
         $this->assertStringContainsString('href="tel:+221775799601"', $html);
         $this->assertStringContainsString('77 579 96 01', $html);
         $this->assertStringContainsString('mailto:contact@hironda.com', $html);
+        $this->assertStringContainsString('href="https://wa.me/221711963617"', $html);
     }
 
     public function test_mot_de_passe_oublie_envoie_un_lien_vers_la_page_du_site(): void
