@@ -22,6 +22,11 @@ class Kernel extends ConsoleKernel
             ->dailyAt('08:30')
             ->withoutOverlapping();
 
+        // Tâches prévues à une heure précise : rappel par e-mail 30 minutes avant
+        $schedule->command('taches:heure')
+            ->everyFiveMinutes()
+            ->withoutOverlapping();
+
         // Récap quotidien — chaque jour à 19h00
         $schedule->command('notifications:daily-summary')
             ->dailyAt('19:00')

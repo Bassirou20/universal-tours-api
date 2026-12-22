@@ -455,7 +455,7 @@ class Rappels
         ];
     }
 
-    private const LIBELLES = [
+    public const LIBELLES = [
         'reste'      => ['départ avec un reste à payer', 'départs avec un reste à payer'],
         'echeances'  => ['échéance à relancer', 'échéances à relancer'],
         'prestations' => ['départ avec des prestations à réserver', 'départs avec des prestations à réserver'],

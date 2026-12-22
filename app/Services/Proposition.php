@@ -20,7 +20,7 @@ class Proposition
     }
 
     /**
-     * « 6 adultes dont 1 en chambre individuelle, 2 enfants » ; les gratuités comptent comme
+     * « 6 adultes dont 1 en chambre single, 2 enfants » ; les gratuités comptent comme
      * des adultes (le client ne voit pas qui voyage sans payer).
      */
     public static function voyageurs(array $calcul): string
@@ -31,7 +31,7 @@ class Proposition
 
         return $e === 0 && $i === 0
             ? self::pluriel((int) $calcul['voyageurs'], 'voyageur', 'voyageurs')
-            : self::pluriel($a, 'adulte', 'adultes') . ($i > 0 ? ' dont ' . $i . ' en chambre individuelle' : '') . ($e > 0 ? ', ' . self::pluriel($e, 'enfant', 'enfants') : '');
+            : self::pluriel($a, 'adulte', 'adultes') . ($i > 0 ? ' dont ' . $i . ' en chambre single' : '') . ($e > 0 ? ', ' . self::pluriel($e, 'enfant', 'enfants') : '');
     }
 
     /** « 5 jours, 4 nuits », ou null sans les deux dates. */

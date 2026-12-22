@@ -43,6 +43,8 @@ class EnsureSubscriptionActive
         'api/me/sessions*',
         // Souscription / paiement : doit rester possible quand l'essai est expiré.
         'api/billing/*',
+        // Répondre au support : surtout utile quand l'abonnement pose problème.
+        'api/agency/acces-support*',
     ];
 
     public function handle(Request $request, Closure $next): Response

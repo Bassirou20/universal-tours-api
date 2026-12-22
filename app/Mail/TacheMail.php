@@ -14,8 +14,9 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
 /**
- * Tâches d'un membre par e-mail : celle qu'un collègue vient de lui confier, et chaque
- * matin celles du jour et en retard (seulement s'il y a du nouveau).
+ * Tâches d'un membre par e-mail : celle qu'un collègue vient de lui confier, chaque matin
+ * celles du jour et en retard (seulement s'il y a du nouveau), et un peu avant l'heure
+ * d'une tâche qui en a une (voir RappelerTachesHeure).
  */
 class TacheMail extends Mailable
 {
@@ -23,12 +24,13 @@ class TacheMail extends Mailable
 
     public const CONFIEE = 'confiee';
     public const DU_JOUR = 'du-jour';
+    public const HEURE = 'heure';
 
     /** Au plus, dans l'e-mail du matin : le reste est dans l'application. */
     public const MAX_LIGNES = 12;
 
     /**
-     * @param  array<int, array{titre: string, echeance: ?string, retard: bool, client: ?string, note: ?string}>  $taches
+     * @param  array<int, array{titre: string, echeance: ?string, heure: ?string, retard: bool, client: ?string, note: ?string}>  $taches
      */
     public function __construct(
         public User $membre,
@@ -43,9 +45,13 @@ class TacheMail extends Mailable
         $n = count($this->taches);
         $retard = count(array_filter($this->taches, fn ($t) => $t['retard']));
 
-        return new Envelope(subject: $this->cas === self::CONFIEE
-            ? 'Une tâche pour vous : ' . ($this->taches[0]['titre'] ?? '')
-            : ($n === 1 ? "1 tâche à faire aujourd'hui" : "{$n} tâches à faire aujourd'hui") . ($retard > 0 ? ", dont {$retard} en retard" : ''));
+        $premiere = $this->taches[0] ?? ['titre' => '', 'heure' => null];
+
+        return new Envelope(subject: match ($this->cas) {
+            self::CONFIEE => 'Une tâche pour vous : ' . $premiere['titre'],
+            self::HEURE   => 'À ' . ($premiere['heure'] ?? '') . ' : ' . $premiere['titre'],
+            default       => ($n === 1 ? "1 tâche à faire aujourd'hui" : "{$n} tâches à faire aujourd'hui") . ($retard > 0 ? ", dont {$retard} en retard" : ''),
+        });
     }
 
     public function content(): Content
@@ -66,6 +72,7 @@ class TacheMail extends Mailable
         return [
             'titre' => (string) $t->titre,
             'echeance' => $t->echeance?->locale('fr')->isoFormat('dddd D MMMM'),
+            'heure' => Tache::heureFr($t->heureCourte()),
             'retard' => $t->echeance !== null && $t->echeance->lt(today()),
             'client' => $client ? (trim(($client->prenom ?? '') . ' ' . ($client->nom ?? '')) ?: null) : null,
             'note' => $t->note ? mb_strimwidth((string) $t->note, 0, 300, '…') : null,

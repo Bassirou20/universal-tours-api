@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\AccesSupport;
 use App\Models\Agency;
 use App\Models\User;
 use App\Support\Tenant;
@@ -93,7 +94,16 @@ class SetTenantContext
             ], 404);
         }
 
-        // Le super_admin peut consulter même une agence suspendue (pour debug/support)
+        // Entrer dans une agence demande l'accord de son propriétaire, pour un temps donné
+        // (AccesSupport). Les pages de la plateforme (/super-admin/...) n'en dépendent pas.
+        if (! $request->is('api/super-admin/*') && ! AccesSupport::permis($agency->id, (int) $request->user()->id)) {
+            return response()->json([
+                'message' => "Le propriétaire de « {$agency->name} » ne vous a pas ouvert son agence, ou l'accès a pris fin. Demandez-lui l'accès depuis la liste des agences.",
+                'code'    => 'acces_support_requis',
+            ], 403);
+        }
+
+        // Une fois l'accès accordé, même une agence suspendue s'ouvre (pour régler le problème)
         Tenant::set($agency->id, true);
         return $next($request);
     }

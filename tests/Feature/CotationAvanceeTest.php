@@ -129,6 +129,27 @@ class CotationAvanceeTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function a_hotel_can_be_counted_in_single_rooms(): void
+    {
+        // Même cas que calcul.test.ts : chacun paie sa chambre, sans supplément à part
+        $o = $this->base(['pax_payants' => 3, 'individuelles' => 1, 'date_debut' => now()->addDays(20)->toDateString()]);
+        $lignes = [
+            ['prestation' => 'Hôtel', 'type' => 'chambre', 'capacite' => 1, 'cout_unitaire' => 40000, 'quantite' => 2, 'unite' => 'nuit'],
+            ['prestation' => 'Pirogue', 'type' => 'variable', 'cout_unitaire' => 20000],
+        ];
+        $c = CotationCalculator::compute($o, $lignes);
+        $this->assertSame([240000.0, 60000.0], $c['montants']);
+        $this->assertSame(300000.0, $c['cout_complet']);
+        $this->assertSame(100000.0, $c['prix_par_pax']);
+        $this->assertSame(100000.0, $c['prix_individuelle']);
+        $this->assertSame(0.0, $c['supplement_individuelle']);
+
+        // Enregistrée telle quelle : la chambre single reste une chambre pour une personne
+        $id = $this->postJson('/api/cotations', $o + ['lignes' => $lignes])->assertCreated()->assertJsonPath('calcul.prix_total', 300000)->json('id');
+        $this->assertSame(1, (int) \App\Models\CotationLigne::where('cotation_id', $id)->where('prestation', 'Hôtel')->value('capacite'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function formulas_have_their_own_lines_and_price_and_the_client_picks_one(): void
     {
         $id = $this->postJson('/api/cotations', $this->base([

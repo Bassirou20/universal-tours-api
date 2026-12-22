@@ -21,7 +21,9 @@ use Tests\TestCase;
  *      ignore l'en-tête pour les non-super_admin et force l'agence du compte.
  *   2. Le route-model binding (`/clients/{client}`) ne fuit pas une ressource
  *      d'une autre agence (404), même avec un en-tête forgé.
- *   3. Contrôle positif : un super_admin PEUT cibler une agence via X-Agency-Id.
+ *   3. Contrôle positif : un super_admin PEUT cibler une agence via X-Agency-Id,
+ *      une fois que le propriétaire lui a ouvert l'accès (AccesSupport) ; sans
+ *      cet accord, il est refusé.
  *
  * Convention : DB live + DatabaseTransactions (base TestCase). Tenant remis à
  * zéro autour de chaque test.
@@ -165,7 +167,16 @@ class TenantSpoofingTest extends TestCase
         $superAdmin = $this->makeSuperAdmin();
         $this->actingAs($superAdmin, 'sanctum');
 
-        // Le super_admin sélectionne l'agence B : il doit voir ses clients.
+        // Sans l'accord du propriétaire : refusé, avec un code que l'appli reconnaît
+        $this->withHeader('X-Agency-Id', (string) $agencyB->id)
+            ->getJson('/api/clients')
+            ->assertStatus(403)
+            ->assertJsonPath('code', 'acces_support_requis')
+            ->assertJsonMissing(['nom' => 'SecretClientB']);
+
+        // Accès accordé : il voit les clients de l'agence B
+        \App\Models\AccesSupport::create(['agency_id' => $agencyB->id, 'demande_par' => $superAdmin->id, 'motif' => 'Contrôle',
+            'duree_heures' => 1, 'statut' => \App\Models\AccesSupport::ACCORDEE, 'expire_le' => now()->addHour()]);
         $this->withHeader('X-Agency-Id', (string) $agencyB->id)
             ->getJson('/api/clients')
             ->assertStatus(200)

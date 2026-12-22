@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\Tenant;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -210,6 +211,7 @@ class RappelsTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Test]
     public function la_notification_ne_repart_que_s_il_y_a_du_nouveau(): void
     {
+        Mail::fake();
         $fatou = $this->client('Fatou', 'Sarr');
         $res = $this->hotel($fatou, 3, 5, 300000);
         Tenant::reset();
@@ -219,15 +221,22 @@ class RappelsTest extends TestCase
         $lancer();
         $this->assertCount(1, $deUser($this->agent));
         $this->assertCount(1, $deUser($this->owner));
+        // Le même résumé part par e-mail, au propriétaire comme à l'agent
+        foreach ([$this->owner, $this->agent] as $membre) {
+            Mail::assertSent(\App\Mail\RappelsMail::class, fn ($m) => $m->hasTo($membre->email) && $m->titre === '1 départ avec un reste à payer'
+                && $m->sortes[0]['lignes'][0]['nom'] === 'Fatou Sarr' && str_contains($m->sortes[0]['lignes'][0]['quoi'], 'reste 300'));
+        }
+        $envoyes = Mail::sent(\App\Mail\RappelsMail::class)->count();
         $n = $deUser($this->agent)->first();
         $this->assertSame('1 départ avec un reste à payer', $n->title);
         $this->assertStringStartsWith('Fatou Sarr, ', $n->body);
         $this->assertStringEndsWith('Ouvrez la page Rappels pour vous en occuper.', $n->body);
         $this->assertSame('/rappels', $n->url);
 
-        // Rien de nouveau : pas de seconde notification
+        // Rien de nouveau : pas de seconde notification, ni de second e-mail
         $lancer();
         $this->assertCount(1, $deUser($this->agent));
+        $this->assertSame($envoyes, Mail::sent(\App\Mail\RappelsMail::class)->count());
 
         // L'agent l'a lue ; un devis arrive : nouvelle notification, l'ancienne non lue de l'owner est remplacée
         $n->forceFill(['read_at' => now()])->save();

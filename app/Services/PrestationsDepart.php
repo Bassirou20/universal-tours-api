@@ -306,7 +306,7 @@ class PrestationsDepart
         $unite = $l->unite ? $l->unite . ($q > 1 && $l->unite !== 'repas' ? 's' : '') : null;
         $parts = [
             $unite && $q > 0 ? rtrim(rtrim(number_format($q, 2, ',', ' '), '0'), ',') . ' ' . $unite : null,
-            $l->type === 'chambre' && $l->capacite ? ([1 => 'chambre individuelle', 2 => 'chambre double', 3 => 'chambre triple', 4 => 'chambre quadruple'][$l->capacite] ?? "chambre de {$l->capacite}") : null,
+            $l->type === 'chambre' && $l->capacite ? ([1 => 'chambre single', 2 => 'chambre double', 3 => 'chambre triple', 4 => 'chambre quadruple'][$l->capacite] ?? "chambre de {$l->capacite}") : null,
             $l->type === 'vehicule' && $l->capacite ? "véhicule de {$l->capacite} places" : null,
         ];
 

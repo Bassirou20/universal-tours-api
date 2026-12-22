@@ -7,7 +7,7 @@
 <x-mail::panel>
 **{{ $lignes[0]['titre'] }}**<br>
 @if($lignes[0]['echeance'])
-À faire pour le **{{ $lignes[0]['echeance'] }}**<br>
+À faire pour le **{{ $lignes[0]['echeance'] }}{{ $lignes[0]['heure'] ? ' à ' . $lignes[0]['heure'] : '' }}**<br>
 @else
 Sans date limite<br>
 @endif
@@ -22,6 +22,24 @@ Client : {{ $lignes[0]['client'] }}<br>
 <x-mail::button :url="$url">
 Voir la tâche
 </x-mail::button>
+@elseif($cas === 'heure')
+C'est bientôt l'heure : cette tâche est prévue **aujourd'hui à {{ $lignes[0]['heure'] }}**{{ $agence ? " chez **{$agence}**" : '' }}.
+
+<x-mail::panel>
+**{{ $lignes[0]['titre'] }}**<br>
+@if($lignes[0]['client'])
+Client : {{ $lignes[0]['client'] }}<br>
+@endif
+@if($lignes[0]['note'])
+<br>{{ $lignes[0]['note'] }}
+@endif
+</x-mail::panel>
+
+<x-mail::button :url="$url">
+Voir la tâche
+</x-mail::button>
+
+Une fois faite, cochez la tâche dans l'application.
 @else
 Voici ce qui vous attend aujourd'hui{{ $agence ? " chez **{$agence}**" : '' }}.
 
@@ -29,7 +47,7 @@ Voici ce qui vous attend aujourd'hui{{ $agence ? " chez **{$agence}**" : '' }}.
 | Tâche | Pour le |
 |:--|--:|
 @foreach($lignes as $t)
-| **{{ str_replace('|', '/', $t['titre']) }}**@if($t['client'])<br>{{ str_replace('|', '/', $t['client']) }}@endif | {{ $t['echeance'] }}@if($t['retard'])<br>**En retard**@endif |
+| **{{ str_replace('|', '/', $t['titre']) }}**@if($t['client'])<br>{{ str_replace('|', '/', $t['client']) }}@endif | {{ $t['echeance'] }}{{ $t['heure'] ? ', ' . $t['heure'] : '' }}@if($t['retard'])<br>**En retard**@endif |
 @endforeach
 </x-mail::table>
 

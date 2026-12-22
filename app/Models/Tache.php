@@ -29,9 +29,32 @@ class Tache extends Model
         'dossier'     => [Dossier::class, '/dossiers/'],
     ];
 
-    protected $fillable = ['agency_id', 'titre', 'note', 'echeance', 'assigne_a', 'client_id', 'sujet_type', 'sujet_id'];
+    protected $fillable = ['agency_id', 'titre', 'note', 'echeance', 'heure', 'assigne_a', 'client_id', 'sujet_type', 'sujet_id'];
 
-    protected $casts = ['echeance' => 'date:Y-m-d', 'fait_le' => 'datetime', 'assigne_a' => 'integer', 'client_id' => 'integer', 'sujet_id' => 'integer'];
+    protected $casts = ['echeance' => 'date:Y-m-d', 'fait_le' => 'datetime', 'rappel_heure_le' => 'datetime', 'assigne_a' => 'integer', 'client_id' => 'integer', 'sujet_id' => 'integer'];
+
+    /** « 14:30 », ou null sans heure. */
+    public function heureCourte(): ?string
+    {
+        return $this->heure ? substr((string) $this->heure, 0, 5) : null;
+    }
+
+    /** « 14 h 30 », « 9 h » : l'heure telle qu'on l'écrit. */
+    public static function heureFr(?string $heure): ?string
+    {
+        if (! $heure) {
+            return null;
+        }
+        [$h, $m] = array_map('intval', explode(':', $heure) + [1 => 0]);
+
+        return $h . ' h' . ($m > 0 ? ' ' . str_pad((string) $m, 2, '0', STR_PAD_LEFT) : '');
+    }
+
+    /** Le moment où la tâche est attendue (jour et heure), ou null. */
+    public function moment(): ?\Illuminate\Support\Carbon
+    {
+        return $this->echeance && $this->heure ? $this->echeance->copy()->setTimeFromTimeString((string) $this->heure) : null;
+    }
 
     public function assigne(): BelongsTo
     {

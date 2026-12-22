@@ -249,4 +249,64 @@ class TacheTest extends TestCase
         $this->postJson('/api/taches', ['titre' => 'X', 'client_id' => $this->client->id])->assertStatus(422);
         $this->postJson('/api/taches', ['titre' => 'X', 'client_id' => $client->id])->assertCreated();
     }
+
+    #[Test]
+    public function a_task_can_have_a_precise_day_and_time(): void
+    {
+        $demain = today()->addDay()->toDateString();
+        $id = $this->postJson('/api/taches', ['titre' => 'Appeler Mme Sarr', 'echeance' => $demain, 'heure' => '10:30'])
+            ->assertCreated()->assertJsonPath('heure', '10:30')->json('id');
+        $this->assertSame('10:30', $this->getJson('/api/taches')->assertOk()->collect('data')->firstWhere('id', $id)['heure']);
+
+        // Une heure sans jour, ou mal écrite : refusée ; sans jour, l'heure s'efface
+        $this->postJson('/api/taches', ['titre' => 'X', 'heure' => '10:30'])->assertStatus(422)->assertJsonValidationErrors('heure');
+        $this->postJson('/api/taches', ['titre' => 'X', 'echeance' => $demain, 'heure' => '25h'])->assertStatus(422)->assertJsonValidationErrors('heure');
+        $this->putJson("/api/taches/{$id}", ['echeance' => null])->assertOk()->assertJsonPath('heure', null);
+
+        // Le même jour, la plus tôt d'abord, celle sans heure à la fin
+        $this->postJson('/api/taches', ['titre' => 'Sans heure', 'echeance' => $demain])->assertCreated();
+        $this->postJson('/api/taches', ['titre' => 'À 15 h', 'echeance' => $demain, 'heure' => '15:00'])->assertCreated();
+        $this->postJson('/api/taches', ['titre' => 'À 9 h', 'echeance' => $demain, 'heure' => '09:00'])->assertCreated();
+        $titres = $this->getJson('/api/taches')->collect('data')->where('echeance', $demain)->pluck('titre')->values()->all();
+        $this->assertSame(['À 9 h', 'À 15 h', 'Sans heure'], $titres);
+    }
+
+    #[Test]
+    public function an_email_reminds_the_task_thirty_minutes_before_its_time(): void
+    {
+        Mail::fake();
+        $this->travelTo(today()->setTime(9, 0));
+        $pour = fn (string $heure, array $o = []) => $this->postJson('/api/taches', $o + ['titre' => "Rendez-vous {$heure}", 'echeance' => today()->toDateString(), 'heure' => $heure])
+            ->assertCreated()->json('id');
+        $mienne = $pour('09:20', ['assigne_a' => $this->agent->id]);
+        $equipe = $pour('09:25');
+        $plusTard = $pour('11:00', ['assigne_a' => $this->agent->id]);
+        Mail::fake(); // oublie l'e-mail « tâche confiée »
+
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('taches:heure', ['--agency' => $this->agence->id]));
+        Mail::assertSent(TacheMail::class, fn ($m) => $m->hasTo($this->agent->email) && $m->cas === TacheMail::HEURE && $m->taches[0]['heure'] === '9 h 20');
+        // Celle de toute l'équipe : au patron aussi ; celle de 11 h : pas encore
+        Mail::assertSent(TacheMail::class, fn ($m) => $m->hasTo($this->patron->email) && $m->taches[0]['titre'] === 'Rendez-vous 09:25');
+        Mail::assertNotSent(TacheMail::class, fn ($m) => $m->taches[0]['titre'] === 'Rendez-vous 11:00');
+        $this->assertTrue(Notification::withoutGlobalScopes()->where('user_id', $this->agent->id)->where('type', 'tache_heure')->where('title', 'À 9 h 20 : Rendez-vous 09:20')->exists());
+
+        // Une seule fois
+        $avant = Mail::sent(TacheMail::class)->count();
+        \Illuminate\Support\Facades\Artisan::call('taches:heure', ['--agency' => $this->agence->id]);
+        $this->assertSame($avant, Mail::sent(TacheMail::class)->count());
+
+        // Changer l'heure remet le rappel en route ; une tâche faite n'est pas rappelée
+        $this->putJson("/api/taches/{$mienne}", ['heure' => '09:40'])->assertOk();
+        $this->postJson("/api/taches/{$plusTard}/faite", ['faite' => true])->assertOk();
+        $this->travelTo(today()->setTime(10, 45));
+        \Illuminate\Support\Facades\Artisan::call('taches:heure', ['--agency' => $this->agence->id]);
+        $this->assertSame($avant + 1, Mail::sent(TacheMail::class)->count());
+        Mail::assertSent(TacheMail::class, fn ($m) => $m->taches[0]['heure'] === '9 h 40');
+
+        // Écrire une tâche pour une heure déjà passée ne déclenche pas de rappel
+        $pour('08:00');
+        \Illuminate\Support\Facades\Artisan::call('taches:heure', ['--agency' => $this->agence->id]);
+        $this->assertSame($avant + 1, Mail::sent(TacheMail::class)->count());
+        $this->assertNotNull(Tache::withoutGlobalScopes()->find($equipe)->rappel_heure_le);
+    }
 }

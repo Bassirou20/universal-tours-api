@@ -244,7 +244,7 @@ class CotationController extends Controller
                 }
             };
             $ajouter($calcul['enfants'] || $calcul['individuelles'] ? 'Adulte' : 'Voyageur', $calcul['prix_par_pax'], $calcul['pax_payants'] - $calcul['individuelles']);
-            $ajouter('Adulte en chambre individuelle', $calcul['prix_individuelle'], $calcul['individuelles']);
+            $ajouter('Adulte en chambre single', $calcul['prix_individuelle'], $calcul['individuelles']);
             $ajouter('Enfant', $calcul['prix_enfant'], $calcul['enfants']);
             $ajouter('Gratuité', 0, $calcul['gratuites']);
 

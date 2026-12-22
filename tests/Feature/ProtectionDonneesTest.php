@@ -353,7 +353,9 @@ class ProtectionDonneesTest extends TestCase
     #[Test]
     public function every_private_route_is_closed_and_locked_to_the_agency(): void
     {
-        $publiques = ['login', 'login/double', 'auth/google', 'sante', 'password/forget', 'password/reset', 'access-requests', 'demo', 'demo/{token}', 'demo/{token}/video', 'signup', 'signup/google', 'signup/check-email', 'signup/check-prefix', 'verify-email/{token}'];
+        $publiques = ['login', 'login/double', 'auth/google', 'sante', 'password/forget', 'password/reset', 'access-requests', 'demo', 'demo/{token}', 'demo/{token}/video', 'signup', 'signup/google', 'signup/check-email', 'signup/check-prefix', 'verify-email/{token}',
+            // Document envoyé sur WhatsApp : lien signé et limité dans le temps (DocumentPartageTest)
+            'd/{jeton}'];
         $sansAgence = ['refresh', 'session/cookie'];
         $vues = 0;
         foreach (Route::getRoutes() as $r) {

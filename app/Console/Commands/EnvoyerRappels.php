@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\RappelsMail;
 use App\Mail\TacheMail;
 use App\Models\Agency;
 use App\Models\Notification;
@@ -14,7 +15,8 @@ use Illuminate\Console\Command;
 
 /**
  * Rappels avant les départs (voir App\Services\Rappels), une notification groupée par
- * agence, chaque matin. Le lundi, une seconde : les clients de l'an dernier à relancer.
+ * agence, chaque matin, et le même résumé par e-mail à chaque membre. Le lundi, une
+ * seconde notification : les clients de l'an dernier à relancer.
  *
  * Chaque membre reçoit aussi ses tâches en retard et du jour (voir App\Models\Tache).
  *
@@ -50,6 +52,8 @@ class EnvoyerRappels extends Command
                 if ($this->prevenir($agence->id, 'rappels', $items, $titre, $texte, '/rappels', ['compte' => array_map('count', $urgents)])) {
                     $envoyees++;
                     $this->info("[{$agence->slug}] " . Rappels::resume($urgents));
+                    // Par e-mail aussi, quand une date approche : tout le monde n'ouvre pas l'appli le matin
+                    RappelsMail::envoyerA($agence, $urgents);
                 }
 
                 $envoyees += $this->taches($agence);
@@ -83,8 +87,9 @@ class EnvoyerRappels extends Command
     private function taches(Agency $agence): int
     {
         $taches = Tache::query()->aFaire()->whereNotNull('echeance')->whereDate('echeance', '<=', today())->orderBy('echeance')
+            ->orderByRaw('heure is null')->orderBy('heure')
             ->with(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom')])
-            ->get(['id', 'titre', 'note', 'echeance', 'assigne_a', 'client_id', 'sujet_type']);
+            ->get(['id', 'titre', 'note', 'echeance', 'heure', 'assigne_a', 'client_id', 'sujet_type']);
         $n = 0;
         foreach (User::query()->where('agency_id', $agence->id)->where('actif', true)->get() as $membre) {
             $id = $membre->id;

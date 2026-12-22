@@ -41,7 +41,7 @@ class TacheController extends Controller
         }
 
         $dates = (clone $base)->aFaire()->toBase()->pluck('echeance');
-        $taches = (clone $base)->aFaire()->orderByRaw('echeance is null')->orderBy('echeance')->orderBy('id')
+        $taches = (clone $base)->aFaire()->orderByRaw('echeance is null')->orderBy('echeance')->orderByRaw('heure is null')->orderBy('heure')->orderBy('id')
             ->limit(min(self::LIMITE, max(1, (int) $request->get('limite', self::LIMITE))))->get();
 
         return response()->json([
@@ -53,7 +53,9 @@ class TacheController extends Controller
     public function store(Request $request)
     {
         $data = $this->valider($request, true);
-        $t = Tache::create($data);
+        $t = new Tache($data);
+        $this->rappelHeure($t);
+        $t->save();
         $this->prevenir($t);
 
         return response()->json($this->presenter(collect([$t]))[0], Response::HTTP_CREATED);
@@ -63,6 +65,9 @@ class TacheController extends Controller
     {
         $tache->fill($this->valider($request, false, $tache));
         $nouveau = $tache->isDirty('assigne_a');
+        if ($tache->isDirty(['echeance', 'heure'])) {
+            $this->rappelHeure($tache);
+        }
         $tache->save();
         if ($nouveau) {
             $this->prevenir($tache);
@@ -129,6 +134,7 @@ class TacheController extends Controller
             'titre'      => [$creation ? 'required' : 'sometimes', 'string', 'max:190'],
             'note'       => ['sometimes', 'nullable', 'string', 'max:2000'],
             'echeance'   => ['sometimes', 'nullable', 'date'],
+            'heure'      => ['sometimes', 'nullable', 'date_format:H:i'],
             'assigne_a'  => ['sometimes', 'nullable', 'integer', existsInTenant('users')],
             'client_id'  => ['sometimes', 'nullable', 'integer', existsInTenant('clients')],
             'sujet_type' => ['sometimes', 'nullable', Rule::in(array_keys(Tache::SUJETS))],
@@ -137,9 +143,18 @@ class TacheController extends Controller
             'titre.required' => 'Écrivez ce qu\'il faut faire.',
             'titre.max'      => 'Le titre ne doit pas dépasser 190 caractères : mettez les détails dans la note.',
             'assigne_a.*'    => 'Choisissez un membre de votre agence.',
+            'heure.*'        => "Écrivez l'heure ainsi : 14:30.",
         ]);
         if (isset($data['titre'])) {
             $data['titre'] = trim($data['titre']);
+        }
+        // Une heure sans jour n'a pas de sens ; sans jour, l'heure s'efface
+        $jour = array_key_exists('echeance', $data) ? $data['echeance'] : $tache?->echeance;
+        if (! empty($data['heure']) && ! $jour) {
+            throw ValidationException::withMessages(['heure' => "Choisissez d'abord le jour de la tâche."]);
+        }
+        if (array_key_exists('echeance', $data) && ! $data['echeance']) {
+            $data['heure'] = null;
         }
         if (! empty($data['sujet_type'])) {
             $sujet = (Tache::SUJETS[$data['sujet_type']][0])::find($data['sujet_id']);
@@ -155,6 +170,16 @@ class TacheController extends Controller
         return $data;
     }
 
+    /**
+     * Le rappel de l'heure repart quand le jour ou l'heure change ; une heure déjà passée
+     * au moment où on l'écrit n'en mérite pas (voir RappelerTachesHeure).
+     */
+    private function rappelHeure(Tache $t): void
+    {
+        $moment = $t->moment();
+        $t->rappel_heure_le = $moment !== null && $moment->lte(now()) ? now() : null;
+    }
+
     /** Le membre désigné par quelqu'un d'autre est prévenu. */
     private function prevenir(Tache $t): void
     {
@@ -164,7 +189,7 @@ class TacheController extends Controller
         $auteur = auth()->user();
         NotificationService::notifyUser($t->assigne_a, 'tache_assignee', "Une tâche pour vous : {$t->titre}",
             NotificationService::phrases(
-                $t->echeance ? 'À faire pour le ' . $t->echeance->format('d/m/Y') : 'Sans date limite',
+                $t->echeance ? 'À faire pour le ' . $t->echeance->format('d/m/Y') . ($t->heure ? ' à ' . Tache::heureFr($t->heureCourte()) : '') : 'Sans date limite',
                 $auteur ? 'Confiée par ' . NotificationService::nom($auteur) : null,
             ),
             '/taches', ['tache_id' => $t->id]);
@@ -198,7 +223,7 @@ class TacheController extends Controller
             $fiche = $t->sujet_type ? ($fiches[$t->sujet_type][$t->sujet_id] ?? null) : null;
 
             return [
-                'id' => $t->id, 'titre' => $t->titre, 'note' => $t->note, 'echeance' => $t->echeance?->toDateString(),
+                'id' => $t->id, 'titre' => $t->titre, 'note' => $t->note, 'echeance' => $t->echeance?->toDateString(), 'heure' => $t->heureCourte(),
                 'fait_le' => $t->fait_le?->toIso8601String(), 'fait_par' => $membre($t->auteurFait),
                 'assigne' => $membre($t->assigne), 'auto_type' => $t->auto_type, 'createur' => Createur::de($t),
                 'client' => $t->client ? $t->client->only(['id', 'prenom', 'nom', 'telephone', 'email']) : null,
@@ -216,7 +241,7 @@ class TacheController extends Controller
     {
         return match ($type) {
             'depart'   => ($f->voyage?->nom ?? 'Départ') . ($f->date_depart ? ', départ du ' . $f->date_depart->format('d/m/Y') : ''),
-            'cotation' => "Cotation {$f->reference}", 'inscription' => "Inscription {$f->reference}", 'reservation' => "Réservation {$f->reference}",
+            'cotation' => "Devis {$f->reference}", 'inscription' => "Inscription {$f->reference}", 'reservation' => "Réservation {$f->reference}",
             'visa'     => "Visa {$f->reference}", 'dossier' => "Dossier {$f->reference}",
         };
     }

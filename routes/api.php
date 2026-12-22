@@ -23,6 +23,7 @@ use App\Http\Controllers\API\VoyageController;
 use App\Http\Controllers\API\ProductionController;
 use App\Http\Controllers\API\VoyageDepartController;
 use App\Http\Controllers\API\AccessRequestController;
+use App\Http\Controllers\API\AccesSupportController;
 use App\Http\Controllers\API\DemoController;
 use App\Http\Controllers\API\AgencyController;
 use App\Http\Controllers\API\SuperAdminController;
@@ -88,6 +89,9 @@ Route::get('verify-email/{token}',       [SignupController::class, 'verifyEmail'
 
 // ── Suivi client par lien secret (PUBLIC, sans compte) ──
 // Chaque route est enfermée dans l'agence du dossier par `lien.suivi`.
+// Le client ouvre le PDF reçu sur WhatsApp, sans compte (lien signé, limité dans le temps)
+Route::get('d/{jeton}', [\App\Http\Controllers\API\DocumentPartageController::class, 'ouvrir'])->middleware('throttle:30,1,document');
+
 Route::prefix('suivi/{token}')->middleware(['throttle:60,1,suivi', 'lien.suivi'])->group(function () {
     Route::get('/',                          [SuiviPublicController::class, 'show']);
     Route::get('factures/{id}/pdf',          [SuiviPublicController::class, 'facture'])->whereNumber('id');
@@ -182,6 +186,8 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
     Route::get('clients/{client}/resume', [ClientController::class, 'resume']);
     // Envoyer un message (modèle ou texte libre) par e-mail au client, au nom de l'agence
     Route::post('clients/{client}/email', [\App\Http\Controllers\API\EmailClientController::class, 'envoyer'])->middleware('throttle:30,1');
+    // Documents qui accompagnent un message WhatsApp : lien public et PDF à joindre
+    Route::post('documents/liens', [\App\Http\Controllers\API\DocumentPartageController::class, 'liens'])->middleware('throttle:30,1');
 
     // Tâches de l'équipe : tous les membres
     Route::apiResource('taches', \App\Http\Controllers\API\TacheController::class)->except(['show'])->parameters(['taches' => 'tache']);
@@ -409,6 +415,15 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
         Route::get('activity-logs', [ActivityLogController::class, 'index']);
     });
 
+    // Accès du support Hironda : le propriétaire répond (les administrateurs voient et
+    // peuvent fermer un accès ouvert ; ils répondent seulement s'il n'y a pas de propriétaire)
+    Route::middleware('role:owner,admin')->prefix('agency/acces-support')->group(function () {
+        Route::get('/',                 [AccesSupportController::class, 'liste']);
+        Route::post('{id}/accorder',    [AccesSupportController::class, 'accorder'])->whereNumber('id');
+        Route::post('{id}/refuser',     [AccesSupportController::class, 'refuser'])->whereNumber('id');
+        Route::post('{id}/terminer',    [AccesSupportController::class, 'terminer'])->whereNumber('id');
+    });
+
     // =========================
     // SUPER-ADMIN ONLY (pilotage cross-agences de la plateforme)
     // =========================
@@ -426,6 +441,11 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
         Route::post('agencies/{agency}/extend',       [SuperAdminController::class, 'extendSubscription']);
         Route::post('agencies/{agency}/reset-owner-password', [SuperAdminController::class, 'resetOwnerPassword']);
         Route::post('agencies/{id}/restore',         [SuperAdminController::class, 'restoreAgency']);
+        // Entrer dans une agence : avec l'accord du propriétaire ; et lui écrire par e-mail
+        Route::get('agencies/{agency}/acces',        [AccesSupportController::class, 'etat']);
+        Route::post('agencies/{agency}/acces',       [AccesSupportController::class, 'demander'])->middleware('throttle:10,1,acces-support');
+        Route::delete('agencies/{agency}/acces',     [AccesSupportController::class, 'retirer']);
+        Route::post('agencies/{agency}/ecrire',      [AccesSupportController::class, 'ecrire'])->middleware('throttle:10,1,ecrire-proprietaire');
         Route::delete('agencies/{agency}',           [SuperAdminController::class, 'destroyAgency']);
     });
 
