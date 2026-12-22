@@ -239,7 +239,7 @@ class CotationAvanceeTest extends TestCase
         $r = $this->getJson('/api/rappels')->assertOk()->assertJsonPath('regles.jours_cotation', 3);
         $this->assertSame([$vieille], array_column($r->json('rappels.cotations'), 'id'));
         $r->assertJsonPath('rappels.cotations.0.client', 'Awa Diop')->assertJsonPath('rappels.cotations.0.jours', 4)
-            ->assertJsonPath('rappels.cotations.0.url', "/cotations/{$vieille}")->assertJsonPath('rappels.cotations.0.montant', 100000);
+            ->assertJsonPath('rappels.cotations.0.url', "/devis/{$vieille}")->assertJsonPath('rappels.cotations.0.montant', 100000);
 
         // Revenue en brouillon : plus de relance, plus de date d'envoi
         $this->putJson("/api/cotations/{$recente}", ['statut' => 'brouillon'])->assertOk()->assertJsonPath('envoyee_le', null);

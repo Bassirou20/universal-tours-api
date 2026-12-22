@@ -18,15 +18,15 @@ class ClientAvoirPolicy
     /** Corriger la référence, la date ou les notes : même règle que la suppression. */
     public function update(User $user, ClientAvoir $avoir): Response
     {
-        return $user->isAdmin()
+        return $user->isAdmin() || $user->isComptable()
             ? Response::allow()
-            : Response::deny("Seul un administrateur peut modifier un mouvement d'avoir.");
+            : Response::deny("Seul un responsable ou le comptable peut modifier un mouvement d'avoir.");
     }
 
     public function delete(User $user, ClientAvoir $avoir): Response
     {
-        return $user->isAdmin()
+        return $user->isAdmin() || $user->isComptable()
             ? Response::allow()
-            : Response::deny("Seul un responsable peut annuler un mouvement d'avoir.");
+            : Response::deny("Seul un responsable ou le comptable peut annuler un mouvement d'avoir.");
     }
 }

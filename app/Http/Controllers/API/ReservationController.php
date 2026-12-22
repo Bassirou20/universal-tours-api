@@ -174,6 +174,7 @@ class ReservationController extends Controller
                         'nom' => $client->nom,
                         'prenom' => $client->prenom,
                         'role' => 'passenger',
+                        'pnr' => self::pnrPropre($data['client_pnr'] ?? null),
                     ])
                 );
             }
@@ -200,6 +201,7 @@ class ReservationController extends Controller
                         'passport' => $p['passport'] ?? null,
                         'sexe' => $p['sexe'] ?? null,
                         'role' => 'passenger',
+                        'pnr' => self::pnrPropre($p['pnr'] ?? null),
                     ])
                 );
             }
@@ -241,6 +243,8 @@ class ReservationController extends Controller
                     $reservation->flightDetails()->create($res);
                 }
             }
+            // Le PNR du vol reprend ceux des passagers
+            self::resumerPnr($reservation, false);
 
             // Un devis a sa facture en brouillon (hors du reste à encaisser), émise à la confirmation
             FacturationService::garantir($reservation, ! $asDevis);
@@ -630,6 +634,8 @@ class ReservationController extends Controller
     }
 
     $finalType = $data['type'] ?? $reservation->type;
+    // PNR du vol encore envoyé (anciens écrans) : sinon, il suit ceux des passagers
+    $pnrDuVolEnvoye = array_key_exists('pnr', $data);
 
     // MAJ billet avion: flight details optionnels (on ne touche que si au moins 1 champ vol est envoyé)
     if ($finalType === Reservation::TYPE_BILLET_AVION) {
@@ -902,7 +908,11 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
             'passport' => $p['passport'] ?? null,
             'sexe' => $p['sexe'] ?? null,
             'role' => 'passenger',
+            'pnr' => self::pnrPropre($p['pnr'] ?? null),
         ]);
+    }
+    if ($finalType === Reservation::TYPE_BILLET_AVION) {
+        self::resumerPnr($reservation, ! $pnrDuVolEnvoye);
     }
 
     // met à jour passenger_id (principal) + nombre_personnes
@@ -942,6 +952,29 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
         'factures.paiements'
     ]);
 }
+    private static function pnrPropre(?string $pnr): ?string
+    {
+        $pnr = mb_strtoupper(trim((string) $pnr));
+
+        return $pnr !== '' ? mb_substr($pnr, 0, 50) : null;
+    }
+
+    /**
+     * Chaque passager a son PNR ; celui du vol les résume (un seul quand tous voyagent sous le
+     * même), pour la recherche, l'état des ventes et les exports. Sans PNR de passager, le PNR
+     * du vol reste celui saisi, sauf s'il faut l'effacer (passagers modifiés sans aucun PNR).
+     */
+    private static function resumerPnr(Reservation $reservation, bool $effacerSiAucun): void
+    {
+        $pnrs = $reservation->participants()->where('role', 'passenger')->pluck('pnr')
+            ->map(fn ($p) => self::pnrPropre($p))->filter()->unique()->values();
+        if ($pnrs->isEmpty() && ! ($effacerSiAucun && $reservation->flightDetails()->exists())) {
+            return;
+        }
+        $reservation->flightDetails()->updateOrCreate(['reservation_id' => $reservation->id],
+            ['pnr' => $pnrs->isEmpty() ? null : mb_substr($pnrs->implode(', '), 0, 255)]);
+    }
+
     /**
      * Service vendu pour une réservation hôtel / voiture / évènement.
      *

@@ -21,6 +21,11 @@ class RappelController extends Controller
 
         $rappels = Rappels::tout();
 
+        // Le comptable n'ouvre pas les devis : pas de devis à relancer dans ses rappels
+        if (auth()->user()?->isComptable()) {
+            $rappels['cotations'] = [];
+        }
+
         return response()->json([
             'rappels' => $rappels,
             'regles'  => Rappels::regles(),

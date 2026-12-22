@@ -33,6 +33,8 @@ class AbonnementMail extends Mailable
         public Agency $agence,
         public string $cas,
         public ?SubscriptionPayment $paiement = null,
+        /** Jours avant la fin (5, 1 ou 0) pour l'échéance et la fin d'essai */
+        public ?int $jours = null,
     ) {
     }
 
@@ -40,11 +42,17 @@ class AbonnementMail extends Mailable
     {
         $nom = $this->agence->name;
         $date = fn ($d) => $d ? $d->locale('fr')->isoFormat('LL') : '';
+        $quand = fn ($d) => match (true) {
+            $this->jours === null => "le {$date($d)}",
+            $this->jours <= 0 => "aujourd'hui",
+            $this->jours === 1 => 'demain',
+            default => "dans {$this->jours} jours, le {$date($d)}",
+        };
 
         return new Envelope(subject: match ($this->cas) {
-            self::ESSAI_BIENTOT_FINI => "Votre essai Hironda se termine le {$date($this->agence->trial_ends_at)}",
+            self::ESSAI_BIENTOT_FINI => "Votre essai Hironda se termine {$quand($this->agence->trial_ends_at)}",
             self::ESSAI_TERMINE => 'Votre essai Hironda est terminé : choisissez votre formule',
-            self::ECHEANCE => "Votre abonnement Hironda arrive à échéance le {$date($this->agence->next_billing_at)}",
+            self::ECHEANCE => "Votre abonnement Hironda se termine {$quand($this->agence->next_billing_at)} : pensez à le prolonger",
             self::RETARD => "Abonnement Hironda de {$nom} : paiement en retard",
             self::SUSPENDU => "Compte Hironda de {$nom} suspendu",
             default => "Reçu de paiement Hironda, {$nom}",
@@ -62,7 +70,8 @@ class AbonnementMail extends Mailable
             'abonnementUrl' => rtrim(config('app.frontend_url'), '/') . '/agency/abonnement',
             'formule' => SubscriptionService::nom($p?->plan ?? $a->plan),
             'finEssai' => $a->trial_ends_at?->locale('fr')->isoFormat('LL'),
-            'joursRestants' => $a->daysLeftInTrial(),
+            'joursRestants' => $this->jours ?? $a->daysLeftInTrial(),
+            'jours' => $this->jours,
             'echeance' => $a->next_billing_at?->locale('fr')->isoFormat('LL'),
             'suspensionLe' => $a->next_billing_at?->copy()->addDays($grace)->locale('fr')->isoFormat('LL'),
             'montant' => $p ? SubscriptionService::montant((int) $p->amount, $p->currency) : null,
@@ -87,14 +96,14 @@ class AbonnementMail extends Mailable
     }
 
     /** Envoi sans jamais bloquer le traitement en cours (paiement, tâche planifiée). */
-    public static function envoyer(Agency $agence, string $cas, ?SubscriptionPayment $paiement = null): bool
+    public static function envoyer(Agency $agence, string $cas, ?SubscriptionPayment $paiement = null, ?int $jours = null): bool
     {
         $destinataire = self::proprietaire($agence);
         if (! $destinataire?->email) {
             return false;
         }
         try {
-            Mail::to($destinataire->email)->send(new self($agence, $cas, $paiement));
+            Mail::to($destinataire->email)->send(new self($agence, $cas, $paiement, $jours));
 
             return true;
         } catch (\Throwable $e) {

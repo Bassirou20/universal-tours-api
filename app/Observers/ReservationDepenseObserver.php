@@ -5,6 +5,7 @@ namespace App\Observers;
 use App\Models\Reservation;
 use App\Services\CotationDepenseService;
 use App\Services\ReservationDepenseService;
+use App\Services\TvaDepenseService;
 
 /**
  * Tient à jour la dépense d'achat (montant hors fees) d'une réservation.
@@ -18,7 +19,10 @@ class ReservationDepenseObserver
 
     public function saved(Reservation $reservation): void
     {
-        ReservationDepenseService::sync($reservation->fresh() ?? $reservation);
+        $fraiche = $reservation->fresh() ?? $reservation;
+        ReservationDepenseService::sync($fraiche);
+        // TVA facturée au client : à reverser au Trésor public
+        TvaDepenseService::syncReservation($fraiche);
         if ($reservation->wasChanged('statut') && $reservation->statut === Reservation::STATUT_ANNULE) {
             CotationDepenseService::retirerImpayees($reservation);
         }
@@ -27,11 +31,13 @@ class ReservationDepenseObserver
     public function deleted(Reservation $reservation): void
     {
         ReservationDepenseService::supprimer($reservation);
+        TvaDepenseService::syncReservation($reservation);
         CotationDepenseService::retirerImpayees($reservation);
     }
 
     public function restored(Reservation $reservation): void
     {
         ReservationDepenseService::sync($reservation);
+        TvaDepenseService::syncReservation($reservation);
     }
 }

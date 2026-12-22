@@ -91,6 +91,42 @@ class PropositionTest extends TestCase
     }
 
     #[Test]
+    public function each_day_can_show_a_few_photos(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $envoyer = fn () => $this->post('/api/programme-photos', ['photo' => \Illuminate\Http\UploadedFile::fake()->image('goree.jpg', 1800, 1200)], ['Accept' => 'application/json'])
+            ->assertCreated()->json('nom');
+        [$a, $b, $horsProgramme] = [$envoyer(), $envoyer(), $envoyer()];
+        $this->get("/api/programme-photos/{$a}?vignette=1")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->post('/api/programme-photos', ['photo' => \Illuminate\Http\UploadedFile::fake()->create('x.pdf', 10, 'application/pdf')], ['Accept' => 'application/json'])->assertStatus(422);
+        $this->postJson('/api/cotations', ['titre' => 'x', 'pax_payants' => 1, 'programme' => [['titre' => 'x', 'photos' => ['../../.env']]]])->assertStatus(422);
+
+        // Un nom inventé n'est pas gardé ; un jour sans texte mais avec des photos l'est
+        $faux = str_repeat('a', 32) . '.jpg';
+        $c = $this->cotation(['statut' => 'envoyee', 'programme' => [['titre' => 'Gorée', 'texte' => '', 'photos' => [$a, $faux]], ['titre' => '', 'texte' => '', 'photos' => [$b]]]]);
+        $this->assertSame([['titre' => 'Gorée', 'texte' => '', 'photos' => [$a]], ['titre' => '', 'texte' => '', 'photos' => [$b]]],
+            Cotation::withoutGlobalScopes()->find($c['id'])->programme);
+
+        // Le voyage aussi ; le dernier jour vide disparaît
+        $v = $this->postJson('/api/voyages', ['categorie' => 'Excursion', 'nom' => 'Gorée', 'tarifs' => [['libelle' => 'Adulte', 'prix' => 15000, 'personnes' => 1]],
+            'programme' => [['titre' => 'Gorée', 'texte' => '', 'photos' => [$a]], ['titre' => '', 'texte' => '']]])->assertCreated()->json();
+        $this->assertSame([['titre' => 'Gorée', 'texte' => '', 'photos' => [$a]]], Voyage::withoutGlobalScopes()->find($v['id'])->programme);
+
+        // Le client voit les photos de son programme, et seulement celles-là
+        $token = $this->token($c['id']);
+        $this->enClient();
+        $this->getJson("/api/proposition/{$token}")->assertOk()->assertJsonPath('programme.0.photos', [$a])->assertJsonPath('programme.1.photos', [$b]);
+        $this->get("/api/proposition/{$token}/photos/{$a}")->assertOk();
+        $this->get("/api/proposition/{$token}/photos/{$horsProgramme}")->assertNotFound();
+        $this->get("/api/proposition/{$token}/pdf")->assertOk()->assertHeader('Content-Type', 'application/pdf');
+
+        // Une autre agence ne les voit pas
+        [, , $autre] = $this->agence();
+        $this->enAgent($autre);
+        $this->get("/api/programme-photos/{$a}")->assertNotFound();
+    }
+
+    #[Test]
     public function the_client_reads_the_offer_without_any_internal_figure(): void
     {
         $c = $this->cotation(['statut' => 'envoyee']);

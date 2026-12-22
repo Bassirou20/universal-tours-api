@@ -14,7 +14,7 @@ class ExpirerCotations extends Command
 {
     protected $signature = 'cotations:expirer';
 
-    protected $description = 'Passe « Expirée » les cotations envoyées dont la validité est passée';
+    protected $description = 'Passe « Expiré » les devis envoyés dont la validité est passée';
 
     public function handle(): int
     {
@@ -28,7 +28,7 @@ class ExpirerCotations extends Command
         $n = $ids ? Cotation::query()->withoutGlobalScopes()->whereKey($ids)->update(['statut' => 'expiree', 'updated_at' => now()]) : 0;
         TachesAuto::cotationsExpirees($ids); // plus rien à relancer : le prix est à revoir
 
-        $this->info("{$n} cotation(s) expirée(s).");
+        $this->info("{$n} devis expiré(s).");
 
         return self::SUCCESS;
     }

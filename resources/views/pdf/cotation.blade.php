@@ -52,6 +52,8 @@
     .jour-titre { font-weight: bold; font-size: 10.5px; }
     .jour-date { color: #6b7280; font-size: 9px; font-weight: normal; }
     .jour-texte { color: #374151; margin-top: 1px; }
+    .jour-photos { margin-top: 5px; }
+    .jour-photos img { width: 118px; margin-right: 5px; vertical-align: top; }
     ul { margin: 0 0 0 14px; padding: 0; }
     li { margin: 1px 0; }
     .prix { width: 100%; border-collapse: collapse; }
@@ -61,7 +63,10 @@
     .prix .montant { text-align: right; font-size: 17px; font-weight: bold; white-space: nowrap; }
     .prix .eur { text-align: right; color: #6b7280; font-size: 9px; }
     .note { margin-top: 14px; font-size: 9px; color: #555; background: #f8fafc; border-left: 3px solid #cbd5e1; padding: 7px 9px; }
-    .sig { margin-top: 22px; text-align: right; font-size: 10px; }
+    .sig { width: 100%; border-collapse: collapse; margin-top: 22px; }
+    .sig td { border: none; padding: 0; }
+    /* « La Direction » et, centré juste dessous, le cachet de l'agence */
+    .sig td.signe { width: 42%; text-align: center; font-size: 10px; }
     .muted { color: #6b7280; }
     .footer { position: fixed; bottom: -46px; left: 0; right: 0; font-size: 8.5px; color: #fff; padding: 7px 10px; }
 </style>
@@ -144,6 +149,13 @@
             @if(trim((string) ($j['texte'] ?? '')) !== '')
             <div class="jour-texte">{!! nl2br(e(trim($j['texte']))) !!}</div>
             @endif
+            @php
+                $photosJour = collect(\App\Support\PhotosProgramme::propres((int) $cotation->agency_id, $j['photos'] ?? []))
+                    ->map(fn ($n) => \App\Support\PhotosProgramme::pourPdf((int) $cotation->agency_id, $n))->filter();
+            @endphp
+            @if($photosJour->isNotEmpty())
+            <div class="jour-photos">@foreach($photosJour as $src)<img src="{{ $src }}" alt="">@endforeach</div>
+            @endif
         </td>
     </tr>
     @endforeach
@@ -206,14 +218,14 @@
 </div>
 
 @php $cachet = ($agency ?? null)?->cachetFilePath(); @endphp
-<div class="sig">
+<table class="sig"><tr><td></td><td class="signe">
     <strong>La Direction – {{ $agencyName }}</strong><br>
     @if($cachet)
         <img src="{{ $cachet }}" alt="Cachet et signature" style="max-width:150px; max-height:80px; margin-top:4px;">
     @else
         <span class="muted">Signature &amp; cachet</span>
     @endif
-</div>
+</td></tr></table>
 
 <div class="footer" style="background: {{ $color }};">
     {{ $agencyName }}@if(!empty($agency?->phone)) – {{ $agency->phone }}@endif @if(!empty($agency?->email_contact)) – {{ $agency->email_contact }}@endif

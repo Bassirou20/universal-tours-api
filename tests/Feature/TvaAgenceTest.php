@@ -165,6 +165,51 @@ class TvaAgenceTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function the_vat_of_each_sale_is_owed_to_the_treasury(): void
+    {
+        $this->patchJson('/api/agency/me', ['tva_active' => true, 'tva_taux' => 18])->assertOk();
+        $tva = fn () => \App\Models\Depense::withoutGlobalScopes()->where('agency_id', $this->a->id)->where('source', 'tva');
+
+        // Billet : TVA 18 % de 20 000 de frais = 3 600, à régler au Trésor public (créé au besoin)
+        $r = $this->billet(300000, 20000);
+        $dep = $tva()->where('reservation_id', $r['id'])->sole();
+        $this->assertEquals(3600, (float) $dep->montant);
+        $this->assertSame(['tva', 'en_attente', 'Trésor public'], [$dep->categorie, $dep->statut, $dep->fournisseur_nom]);
+        $this->assertSame('impots', \App\Models\Fournisseur::withoutGlobalScopes()->where('agency_id', $this->a->id)->where('nom', 'Trésor public')->value('type'));
+
+        // Le prix change : la TVA suit. Elle ne s'efface pas à la main ; déclarée, elle passe « payée »
+        $this->patchJson("/api/reservations/{$r['id']}", ['montant_sous_total' => 300000, 'montant_taxes' => 30000, 'montant_total' => 330000])->assertOk();
+        $this->assertEquals(5400, (float) $dep->fresh()->montant);
+        $this->deleteJson("/api/depenses/{$dep->id}")->assertStatus(422);
+        $this->putJson("/api/depenses/{$dep->id}", ['statut' => 'paye', 'montant' => 1])->assertOk();
+        $this->assertSame(['paye', 5400.0], [$dep->fresh()->statut, (float) $dep->fresh()->montant]);
+
+        // Un devis ne doit rien ; une vente annulée retire sa TVA pas encore payée
+        $devis = $this->postJson('/api/reservations', ['type' => 'billet_avion', 'client_id' => $this->client->id, 'passenger_is_client' => true, 'as_devis' => true,
+            'nombre_personnes' => 1, 'montant_sous_total' => 100000, 'montant_taxes' => 10000, 'montant_total' => 110000])->assertCreated()->json();
+        $this->assertSame(0, $tva()->where('reservation_id', $devis['id'])->count());
+        $r2 = $this->billet(100000, 10000);
+        $this->assertSame(1, $tva()->where('reservation_id', $r2['id'])->count());
+        $this->postJson("/api/reservations/{$r2['id']}/annuler")->assertOk();
+        $this->assertSame(0, $tva()->where('reservation_id', $r2['id'])->count());
+
+        // Visa : TVA sur les frais de service
+        $d = $this->postJson('/api/demandes-visa', ['client_id' => $this->client->id, 'pays_destination' => 'France', 'frais_consulaires' => 50000, 'frais_service' => 20000,
+            'demandeurs' => [['prenom' => 'Fatou', 'nom' => 'Sow']]])->assertCreated()->json();
+        $this->assertEquals(3600, (float) $tva()->where('demande_visa_id', $d['id'])->value('montant'));
+
+        // Un autre fournisseur choisi par l'agence
+        $dgid = $this->postJson('/api/fournisseurs', ['nom' => 'DGID', 'type' => 'impots'])->assertCreated()->json('fournisseur.id');
+        $this->patchJson('/api/agency/me', ['tva_fournisseur_id' => $dgid])->assertOk();
+        $r3 = $this->billet(100000, 10000);
+        $this->assertSame('DGID', $tva()->where('reservation_id', $r3['id'])->value('fournisseur_nom'));
+
+        // La reprise de l'historique ne double rien
+        \App\Services\TvaDepenseService::syncAll($this->a->id);
+        $this->assertSame(3, $tva()->count());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function a_deposit_pays_the_down_payment_of_a_new_reservation(): void
     {
         $this->postJson('/api/avoirs', ['client_id' => $this->client->id, 'type' => 'depot', 'montant' => 100000])->assertCreated();

@@ -90,7 +90,18 @@ class LignesFacturePdf
     {
         if ($r = $f->reservation) {
             [$titre, $detail, $pnr] = self::reservation($r);
-            $personnes = $r->participants->map(fn ($p) => ['nom' => self::nom($p->prenom, $p->nom),
+            // Passagers sous des PNR différents : chacun le sien à côté de son nom
+            $pnrs = $r->type === Reservation::TYPE_BILLET_AVION
+                ? $r->participants->where('role', 'passenger')->pluck('pnr')->map(fn ($p) => mb_strtoupper(trim((string) $p)))->filter()->unique()
+                : collect();
+            if ($pnrs->count() === 1) {
+                $pnr = $pnrs->first();
+            }
+            $chacun = $pnrs->count() > 1;
+            if ($chacun) {
+                $pnr = null;
+            }
+            $personnes = $r->participants->map(fn ($p) => ['nom' => self::nom($p->prenom, $p->nom) . ($chacun && trim((string) $p->pnr) !== '' ? ', PNR ' . mb_strtoupper(trim($p->pnr)) : ''),
                 'enfant' => in_array(strtolower((string) $p->role), ['child', 'enfant'], true) || ($p->age !== null && (int) $p->age < 12)])->all();
 
             // La référence d'un billet est souvent son PNR : il n'est alors écrit qu'une fois

@@ -89,7 +89,8 @@ return [
     | Rappels & grâce
     |--------------------------------------------------------------------------
     |
-    | reminder_days  : jours avant l'échéance pour envoyer un rappel.
+    | reminder_days  : n'est plus utilisé. Les rappels partent 5 jours avant la
+    |                  fin, la veille et le jour même (subscriptions:scan).
     | grace_days     : jours de tolérance après échéance avant suspension
     |                  (active → past_due immédiatement, past_due → suspended
     |                   après grace_days).

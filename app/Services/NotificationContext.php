@@ -318,7 +318,7 @@ class NotificationContext
     {
         $c = isset($d['cotation_id']) ? Cotation::with(['client', 'reponses', 'inscription'])->find($d['cotation_id']) : null;
         if (! $c) {
-            return self::introuvable("Cette cotation n'existe plus.");
+            return self::introuvable("Ce devis n'existe plus.");
         }
         $accord = $c->reponses->firstWhere('type', CotationReponse::ACCORD);
         $questions = $c->reponses->where('type', CotationReponse::QUESTION)->take(5);
@@ -342,7 +342,7 @@ class NotificationContext
             ])->values()->all()],
             'liens' => $c->inscription_id
                 ? [['label' => "Ouvrir l'inscription", 'url' => "/inscriptions/{$c->inscription_id}"]]
-                : [['label' => 'Ouvrir la cotation', 'url' => "/cotations/{$c->id}"]],
+                : [['label' => 'Ouvrir le devis', 'url' => "/devis/{$c->id}"]],
         ];
     }
 

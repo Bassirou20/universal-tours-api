@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\TacheMail;
 use App\Models\Agency;
 use App\Models\Notification;
 use App\Models\Tache;
@@ -75,13 +76,20 @@ class EnvoyerRappels extends Command
         return self::SUCCESS;
     }
 
-    /** Une notification par membre : ses tâches en retard et celles du jour, s'il y en a de nouvelles. */
+    /**
+     * Une notification par membre, et le même e-mail : ses tâches en retard et celles du
+     * jour, s'il y en a de nouvelles. Le comptable ne reçoit pas celles des devis.
+     */
     private function taches(Agency $agence): int
     {
-        $taches = Tache::query()->aFaire()->whereNotNull('echeance')->whereDate('echeance', '<=', today())->orderBy('echeance')->get(['id', 'titre', 'echeance', 'assigne_a']);
+        $taches = Tache::query()->aFaire()->whereNotNull('echeance')->whereDate('echeance', '<=', today())->orderBy('echeance')
+            ->with(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom')])
+            ->get(['id', 'titre', 'note', 'echeance', 'assigne_a', 'client_id', 'sujet_type']);
         $n = 0;
-        foreach (User::query()->where('agency_id', $agence->id)->where('actif', true)->pluck('id') as $id) {
-            $miennes = $taches->filter(fn (Tache $t) => $t->assigne_a === null || $t->assigne_a === $id)->values();
+        foreach (User::query()->where('agency_id', $agence->id)->where('actif', true)->get() as $membre) {
+            $id = $membre->id;
+            $miennes = $taches->filter(fn (Tache $t) => ($t->assigne_a === null || $t->assigne_a === $id)
+                && ! ($membre->isComptable() && $t->sujet_type === 'cotation'))->values();
             $base = fn () => Notification::query()->where('agency_id', $agence->id)->where('user_id', $id)->where('type', 'taches_du_jour');
             $nonLues = fn () => $base()->whereNull('read_at')->whereNull('important_at')->whereNull('archived_at');
             if ($miennes->isEmpty()) {
@@ -100,6 +108,7 @@ class EnvoyerRappels extends Command
                 $m === 1 ? "1 tâche à faire aujourd'hui" : "{$m} tâches à faire aujourd'hui",
                 $miennes->take(3)->pluck('titre')->implode(', ') . ($m > 3 ? ' et ' . ($m - 3) . ' de plus' : '') . ($retard > 0 ? ". {$retard} en retard." : '.'),
                 '/taches', ['cles' => array_slice($cles, 0, self::MAX_CLES)]);
+            TacheMail::envoyer($membre, TacheMail::DU_JOUR, $miennes);
             $n++;
         }
 

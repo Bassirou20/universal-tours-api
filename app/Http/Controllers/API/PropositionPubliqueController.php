@@ -49,6 +49,17 @@ class PropositionPubliqueController extends Controller
         return response()->file($chemin, ['Content-Type' => 'image/jpeg']);
     }
 
+    /** Photo d'un jour : seulement une de celles que cite le programme de cette proposition. */
+    public function photoDuJour(Request $request, string $token, string $nom)
+    {
+        $c = $this->lien($request)->cotation;
+        abort_unless(in_array($nom, \App\Support\PhotosProgramme::duProgramme($c->programme), true), 404);
+        $f = \App\Support\PhotosProgramme::fichier((int) $c->agency_id, $nom, $request->boolean('vignette'));
+        abort_unless((bool) $f, 404);
+
+        return response()->file($f, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);
+    }
+
     public function pdf(Request $request)
     {
         return app(CotationController::class)->pdf($this->lien($request)->cotation);
@@ -96,7 +107,7 @@ class PropositionPubliqueController extends Controller
         ActivityLog::record('proposition_acceptee', "Proposition {$c->reference} acceptée en ligne par {$reponse->nom} ({$somme})", $c);
         NotificationService::notifyAll(
             type: 'proposition_acceptee', title: "Proposition acceptée : {$reponse->nom}",
-            body: "{$reponse->nom} accepte « {$c->titre} » pour {$somme}. Il reste à créer son inscription depuis la cotation {$c->reference}.",
+            body: "{$reponse->nom} accepte « {$c->titre} » pour {$somme}. Il reste à créer son inscription depuis le devis {$c->reference}.",
             url: "/cotations/{$c->id}", data: ['cotation_id' => $c->id], agencyId: $lien->agency_id,
         );
 

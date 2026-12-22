@@ -88,6 +88,13 @@ class DepenseController extends Controller
 
     public function destroy(Depense $depense)
     {
+        if ($depense->estTva()) {
+            $ref = $depense->reference ?: 'cette vente';
+            return response()->json([
+                'message' => "Cette dépense est la TVA de {$ref}, à reverser à l'État : elle disparaît si la vente est annulée. "
+                    . 'Une fois la TVA déclarée, passez-la « payée ».',
+            ], 422);
+        }
         if ($depense->estAutomatique()) {
             $ref = $depense->reservation?->reference ?? ('#' . $depense->reservation_id);
             return response()->json([

@@ -3,7 +3,13 @@
 
 @switch($cas)
 @case('essai-bientot-fini')
+@if($jours === 0)
+L'essai gratuit de **{{ $agence->name }}** se termine **aujourd'hui**.
+@elseif($jours === 1)
+L'essai gratuit de **{{ $agence->name }}** se termine **demain**, le {{ $finEssai }}.
+@else
 L'essai gratuit de **{{ $agence->name }}** se termine le **{{ $finEssai }}**@if($joursRestants), dans {{ $joursRestants }} jour{{ $joursRestants > 1 ? 's' : '' }}@endif.
+@endif
 
 Pour continuer sans interruption, choisissez votre formule avant cette date. Vos clients, réservations et factures sont conservés tels quels.
 
@@ -35,12 +41,22 @@ Choisir ma formule
 @break
 
 @case('echeance')
-L'abonnement **{{ $formule }}** de **{{ $agence->name }}** arrive à échéance le **{{ $echeance }}**.
+@if($jours === 0)
+L'abonnement **{{ $formule }}** de **{{ $agence->name }}** se termine **aujourd'hui**.
+@elseif($jours === 1)
+L'abonnement **{{ $formule }}** de **{{ $agence->name }}** se termine **demain**, le {{ $echeance }}.
+@else
+L'abonnement **{{ $formule }}** de **{{ $agence->name }}** se termine le **{{ $echeance }}**{{ $jours ? ", dans {$jours} jours" : '' }}.
+@endif
 
-Renouvelez-le avant cette date pour que votre équipe continue à travailler sans interruption.
+Prolongez-le dès maintenant pour que votre équipe continue à travailler sans interruption. Le paiement se fait en quelques minutes depuis l'application.
+
+<x-mail::panel>
+Sans paiement, votre équipe peut encore travailler jusqu'au **{{ $suspensionLe }}**. Après cette date, le compte est suspendu. Vos données restent gardées.
+</x-mail::panel>
 
 <x-mail::button :url="$abonnementUrl">
-Renouveler mon abonnement
+Prolonger mon abonnement
 </x-mail::button>
 @break
 

@@ -42,7 +42,7 @@ class UpdateUserRequest extends FormRequest
             'telephone' => ['sometimes', ...\App\Models\User::REGLE_TELEPHONE],
             'email' => ['sometimes', 'required', Saisie::EMAIL, 'max:255', Rule::unique('users','email')->ignore($id)],
             // "agent" canonique ; "employee" toléré (legacy) et normalisé côté contrôleur.
-            'role' => ['sometimes', 'required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
+            'role' => ['sometimes', 'required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, User::ROLE_COMPTABLE, 'employee'])],
             'actif' => ['sometimes', Rule::in([0,1,true,false])],
             'password' => ['sometimes','nullable','string', Password::defaults()],
         ];

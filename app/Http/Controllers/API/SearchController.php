@@ -89,7 +89,8 @@ class SearchController extends Controller
                 'client' => $name($f->reservation?->client ?? $f->demandeVisa?->client ?? $f->inscription?->client ?? $f->dossier?->client),
             ]);
 
-        $cotations = Cotation::query()
+        // Les devis ne sont pas ouverts au profil Comptable
+        $cotations = $request->user()?->isComptable() ? collect() : Cotation::query()
             ->with(['client:id,nom,prenom'])
             ->where(fn ($w) => $w->where('reference', 'like', $like)->orWhere('titre', 'like', $like)
                 ->orWhere('destination', 'like', $like)->orWhereHas('client', $matchClient))

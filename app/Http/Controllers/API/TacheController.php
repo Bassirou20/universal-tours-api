@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
+use App\Mail\TacheMail;
 use App\Models\Cotation;
 use App\Models\Tache;
 use App\Models\User;
@@ -167,6 +168,13 @@ class TacheController extends Controller
                 $auteur ? 'Confiée par ' . NotificationService::nom($auteur) : null,
             ),
             '/taches', ['tache_id' => $t->id]);
+
+        // Et par e-mail, après la réponse : la personne n'a pas toujours l'application ouverte
+        $membre = User::query()->where('agency_id', $t->agency_id)->where('actif', true)->find($t->assigne_a);
+        if ($membre) {
+            $nomAuteur = $auteur ? NotificationService::nom($auteur) : null;
+            defer(fn () => TacheMail::envoyer($membre, TacheMail::CONFIEE, [$t->fresh() ?? $t], $nomAuteur));
+        }
     }
 
     /** Tâches telles qu'affichées, avec ce qu'elles concernent (une requête par sorte de fiche). */

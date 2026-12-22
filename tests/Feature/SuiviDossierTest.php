@@ -123,7 +123,8 @@ class SuiviDossierTest extends TestCase
         $this->enClient();
         $res = $this->getJson("/api/suivi/{$token}")->assertOk()
             ->assertJsonPath('type', 'dossier')->assertJsonPath('reference', $d['reference'])->assertJsonPath('titre', 'Vacances en Europe')
-            ->assertJsonPath('annule', false)->assertJsonCount(3, 'elements');
+            ->assertJsonPath('annule', false)->assertJsonCount(3, 'elements')
+            ->assertJsonPath('nature', 'Dossier')->assertJsonPath('depart', now()->addDays(20)->toDateString());
         $titres = collect($res->json('elements'))->pluck('titre')->all();
         $this->assertContains('Dakar – Paris', $titres);
         $this->assertContains('Visa France', $titres);

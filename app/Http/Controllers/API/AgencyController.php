@@ -89,6 +89,8 @@ class AgencyController extends Controller
             'facture_afficher_statut' => 'sometimes|boolean',
             'tva_active'        => 'sometimes|boolean',
             'tva_taux'          => 'sometimes|numeric|min:0.01|max:50',
+            // À qui la TVA est reversée (le Trésor public si rien n'est choisi)
+            'tva_fournisseur_id' => ['sometimes', 'nullable', 'integer', \Illuminate\Validation\Rule::exists('fournisseurs', 'id')->where('agency_id', $agency->id)],
             'timezone'       => 'sometimes|required|string|max:50',
             'currency'       => 'sometimes|required|string|size:3',
             'language'       => 'sometimes|required|string|size:2',
@@ -101,9 +103,10 @@ class AgencyController extends Controller
             'voyage_reglages.categories.min' => 'Voyages : gardez au moins une catégorie.',
             'voyage_reglages.delai_heures.*' => 'Voyages : indiquez un délai entre 0 et 720 heures.',
             'tva_taux.*' => 'TVA : indiquez un taux entre 0,01 et 50 %.',
-            'cotation_reglages.*.numeric' => 'Cotations : indiquez un nombre.',
-            'cotation_reglages.*.min'     => 'Cotations : la valeur est trop petite.',
-            'cotation_reglages.*.max'     => 'Cotations : la valeur est trop grande.',
+            'tva_fournisseur_id.*' => 'TVA : choisissez un fournisseur de votre agence.',
+            'cotation_reglages.*.numeric' => 'Devis : indiquez un nombre.',
+            'cotation_reglages.*.min'     => 'Devis : la valeur est trop petite.',
+            'cotation_reglages.*.max'     => 'Devis : la valeur est trop grande.',
             'ref_prefix.size'      => 'Le préfixe doit faire exactement 3 lettres.',
             'ref_prefix.alpha'     => 'Le préfixe ne doit contenir que des lettres.',
             'ref_prefix.unique'    => 'Ce préfixe est déjà utilisé par une autre agence.',
@@ -113,7 +116,7 @@ class AgencyController extends Controller
         // Une marge au-delà de 500 % est une erreur de saisie (un montant mis en %)
         if (isset($data['cotation_reglages'])) {
             $r = $data['cotation_reglages'];
-            abort_if($r['gain_mode'] === 'pct' && (float) $r['gain_valeur'] > 500, 422, 'Cotations : le pourcentage de gain ne peut pas dépasser 500 %.');
+            abort_if($r['gain_mode'] === 'pct' && (float) $r['gain_valeur'] > 500, 422, 'Devis : le pourcentage de gain ne peut pas dépasser 500 %.');
             $data['cotation_reglages'] = CotationReglages::pour($agency->replicate()->forceFill(['cotation_reglages' => $r]));
         }
 

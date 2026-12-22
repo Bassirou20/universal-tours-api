@@ -26,6 +26,7 @@ class InvitationMembreMail extends Mailable
         User::ROLE_OWNER => 'Propriétaire',
         User::ROLE_ADMIN => 'Administrateur',
         User::ROLE_AGENT => 'Agent',
+        User::ROLE_COMPTABLE => 'Comptable',
     ];
 
     public string $url;

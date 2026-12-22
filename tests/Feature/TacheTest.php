@@ -10,7 +10,9 @@ use App\Models\Tache;
 use App\Models\User;
 use App\Support\TacheReglages;
 use App\Support\Tenant;
+use App\Mail\TacheMail;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -77,14 +79,20 @@ class TacheTest extends TestCase
     #[Test]
     public function a_member_writes_gives_and_ticks_tasks(): void
     {
+        Mail::fake();
         $this->postJson('/api/taches', ['titre' => ''])->assertStatus(422);
         $c = $this->cotation();
         $mienne = $this->postJson('/api/taches', ['titre' => 'Confirmer l\'option', 'echeance' => now()->subDay()->toDateString(), 'sujet_type' => 'cotation', 'sujet_id' => $c])
-            ->assertCreated()->assertJsonPath('client.nom', 'Sarr')->assertJsonPath('sujet.url', "/cotations/{$c}")->json('id');
+            ->assertCreated()->assertJsonPath('client.nom', 'Sarr')->assertJsonPath('sujet.url', "/devis/{$c}")->json('id');
         $this->assertSame(0, Notification::where('type', 'tache_assignee')->where('agency_id', $this->agence->id)->count());
         $patron = $this->postJson('/api/taches', ['titre' => 'Signer le contrat', 'echeance' => now()->toDateString(), 'assigne_a' => $this->patron->id])->assertCreated()->json('id');
         $this->assertSame(1, Notification::where('type', 'tache_assignee')->where('user_id', $this->patron->id)->count());
         $this->postJson('/api/taches', ['titre' => 'Un jour', 'assigne_a' => $this->agent->id])->assertCreated();
+        // La tâche confiée part aussi par e-mail ; celle qu'on se donne, non
+        Mail::assertSent(TacheMail::class, fn (TacheMail $m) => $m->hasTo($this->patron->email) && $m->cas === TacheMail::CONFIEE
+            && $m->taches[0]['titre'] === 'Signer le contrat' && $m->auteur === 'Test Agent');
+        Mail::assertSent(TacheMail::class, 1);
+        $this->assertStringContainsString('Signer le contrat', (new TacheMail($this->patron, TacheMail::CONFIEE, [TacheMail::ligne(Tache::find($patron))], 'Test Agent'))->render());
 
         // « moi » : les miennes et celles de toute l'équipe
         $this->getJson('/api/taches?qui=moi')->assertOk()->assertJsonPath('compteurs.retard', 1)->assertJsonPath('compteurs.aujourdhui', 0)
@@ -193,6 +201,7 @@ class TacheTest extends TestCase
     #[Test]
     public function each_member_is_told_once_in_the_morning(): void
     {
+        Mail::fake();
         $creer = fn (string $titre, ?User $u, int $jours) => $this->postJson('/api/taches', ['titre' => $titre, 'assigne_a' => $u?->id, 'echeance' => now()->addDays($jours)->toDateString()])->assertCreated()->json('id');
         $creer('Appeler Awa', $this->agent, 0);
         $equipe = $creer('Payer l\'hôtel', null, -1);
@@ -209,6 +218,15 @@ class TacheTest extends TestCase
         $this->assertSame("Payer l'hôtel, Appeler Awa. 1 en retard.", $agent->body);
         $this->assertSame("1 tâche à faire aujourd'hui", $lancer()->where('user_id', $this->patron->id)->sole()->title);
         $this->assertSame(2, $lancer()->count()); // rien de nouveau : rien de plus
+
+        // Le même rappel par e-mail, une fois
+        $mails = fn () => Mail::sent(TacheMail::class, fn (TacheMail $m) => $m->cas === TacheMail::DU_JOUR);
+        $this->assertCount(2, $mails());
+        $pourAgent = $mails()->first(fn (TacheMail $m) => $m->hasTo($this->agent->email));
+        $this->assertSame(['Payer l\'hôtel', 'Appeler Awa'], array_column($pourAgent->taches, 'titre'));
+        $this->assertTrue($pourAgent->taches[0]['retard']);
+        $this->assertSame("2 tâches à faire aujourd'hui, dont 1 en retard", $pourAgent->envelope()->subject);
+        $this->assertStringContainsString('En retard', $pourAgent->render());
 
         $this->actingAs($this->agent, 'sanctum')->postJson("/api/taches/{$equipe}/faite", ['faite' => true])->assertOk();
         $this->assertSame(0, $lancer()->where('user_id', $this->patron->id)->count()); // plus rien à faire : retirée

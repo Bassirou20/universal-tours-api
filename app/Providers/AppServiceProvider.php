@@ -29,6 +29,8 @@ class AppServiceProvider extends ServiceProvider
         Reservation::observe(ReservationObserver::class);
         Paiement::observe(PaiementObserver::class);
         Reservation::observe(ReservationDepenseObserver::class);
+        // TVA à reverser des demandes de visa (celle des réservations suit ReservationDepenseObserver)
+        \App\Models\DemandeVisa::observe(\App\Observers\DemandeVisaTvaObserver::class);
 
         // Les ressources renvoient l'objet « à plat », sans clé d'enveloppe
         // "data" pour une ressource unique. Cela préserve le contrat de sortie

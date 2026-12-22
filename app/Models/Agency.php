@@ -80,6 +80,7 @@ class Agency extends Model
         // TVA sur les frais de l'agence, ajoutée au prix (désactivée par défaut)
         'tva_active',
         'tva_taux',
+        'tva_fournisseur_id',
         'timezone',
         'currency',
         'language',

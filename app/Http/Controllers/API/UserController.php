@@ -251,7 +251,7 @@ class UserController extends Controller
             title: "Nouvel utilisateur : {$fullName}",
             body:  NotificationService::phrases(
                 "{$user->email} peut maintenant ouvrir votre agence, avec le rôle "
-                    . ([User::ROLE_OWNER => 'propriétaire', User::ROLE_ADMIN => 'administrateur', User::ROLE_AGENT => 'agent'][$user->role] ?? $user->role),
+                    . ([User::ROLE_OWNER => 'propriétaire', User::ROLE_ADMIN => 'administrateur', User::ROLE_AGENT => 'agent', User::ROLE_COMPTABLE => 'comptable'][$user->role] ?? $user->role),
                 "Si ce n'est pas normal, désactivez ce compte dans Utilisateurs",
             ),
             url:   "/users",

@@ -130,6 +130,8 @@ class VoyageController extends Controller
             'programme'         => ['sometimes', 'nullable', 'array', 'max:60'],
             'programme.*.titre' => ['nullable', 'string', 'max:150'],
             'programme.*.texte' => ['nullable', 'string', 'max:3000'],
+            'programme.*.photos'   => ['nullable', 'array', 'max:' . \App\Support\PhotosProgramme::MAX],
+            'programme.*.photos.*' => ['string', \App\Support\PhotosProgramme::regle()],
             'actif'       => ['sometimes', 'boolean'],
             'premier_depart'             => ['sometimes', 'nullable', 'array'],
             'premier_depart.date_depart' => ['nullable', 'date', 'after_or_equal:today'],
@@ -152,8 +154,12 @@ class VoyageController extends Controller
         ]);
         if (array_key_exists('programme', $data)) {
             // Les jours vides de la fin disparaissent ; un jour libre au milieu garde sa place
-            $jours = array_map(fn ($j) => ['titre' => trim((string) ($j['titre'] ?? '')), 'texte' => trim((string) ($j['texte'] ?? ''))], array_values((array) $data['programme']));
-            while ($jours && implode('', end($jours)) === '') {
+            $agence = (int) \App\Support\Tenant::id();
+            $jours = array_map(fn ($j) => array_filter([
+                'titre' => trim((string) ($j['titre'] ?? '')), 'texte' => trim((string) ($j['texte'] ?? '')),
+                'photos' => \App\Support\PhotosProgramme::propres($agence, $j['photos'] ?? []),
+            ], fn ($v, $k) => $k !== 'photos' || $v, ARRAY_FILTER_USE_BOTH), array_values((array) $data['programme']));
+            while ($jours && end($jours)['titre'] === '' && end($jours)['texte'] === '' && empty(end($jours)['photos'])) {
                 array_pop($jours);
             }
             $data['programme'] = $jours ?: null;

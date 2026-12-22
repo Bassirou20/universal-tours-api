@@ -103,6 +103,8 @@ Route::prefix('suivi/{token}')->middleware(['throttle:60,1,suivi', 'lien.suivi']
 Route::prefix('proposition/{token}')->middleware(['throttle:60,1,proposition', 'lien.proposition'])->group(function () {
     Route::get('/',      [\App\Http\Controllers\API\PropositionPubliqueController::class, 'show']);
     Route::get('photo',  [\App\Http\Controllers\API\PropositionPubliqueController::class, 'photo']);
+    // Photos des jours du programme
+    Route::get('photos/{nom}', [\App\Http\Controllers\API\PropositionPubliqueController::class, 'photoDuJour']);
     Route::get('pdf',    [\App\Http\Controllers\API\PropositionPubliqueController::class, 'pdf']);
     Route::middleware('throttle:10,1,proposition-reponse')->group(function () {
         Route::post('accepter',  [\App\Http\Controllers\API\PropositionPubliqueController::class, 'accepter']);
@@ -120,7 +122,7 @@ Route::middleware(['auth:sanctum', 'throttle:20,1'])->post('session/cookie', [Au
 // =========================
 // `tenant` est appliqué APRÈS auth:sanctum : il a besoin du user authentifié
 // pour résoudre l'agence courante (et la stocker dans App\Support\Tenant).
-Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'verified.email'])->group(function () {
+Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'verified.email', 'profil.comptable'])->group(function () {
 
     // Recherche globale (palette Ctrl+K)
     Route::get('search', SearchController::class)->middleware('throttle:120,1');
@@ -264,7 +266,10 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
         Route::get('reservations/import/modele', [\App\Http\Controllers\API\ReservationImportController::class, 'modele']);
         Route::post('reservations/import/verifier', [\App\Http\Controllers\API\ReservationImportController::class, 'verifier'])->middleware('throttle:20,1');
         Route::post('reservations/import', [\App\Http\Controllers\API\ReservationImportController::class, 'importer'])->middleware('throttle:10,1');
-        // État des ventes du mois (prix d'achat et frais : réservé aux responsables)
+    });
+    // Responsables et comptable
+    Route::middleware('role:owner,admin,super_admin,comptable')->group(function () {
+        // État des ventes du mois (prix d'achat et frais : réservé aux responsables et au comptable)
         Route::get('rapports/etat-ventes', [\App\Http\Controllers\API\RapportController::class, 'etatVentes']);
         // Chiffre d'affaires mois par mois, et année par année
         Route::get('rapports/chiffre-affaires', [\App\Http\Controllers\API\RapportController::class, 'chiffreAffaires']);
@@ -305,6 +310,9 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
     Route::get('cotations/programmes', [CotationController::class, 'programmes']);
     Route::apiResource('cotations', CotationController::class);
     Route::post('cotations/{cotation}/photo', [CotationController::class, 'uploadPhoto']);
+    // Photos des jours d'un programme (voyages et devis)
+    Route::post('programme-photos', [\App\Http\Controllers\API\ProgrammePhotoController::class, 'store'])->middleware('throttle:60,1');
+    Route::get('programme-photos/{nom}', [\App\Http\Controllers\API\ProgrammePhotoController::class, 'show']);
     Route::get('cotations/{cotation}/photo', [CotationController::class, 'showPhoto']);
     Route::delete('cotations/{cotation}/photo', [CotationController::class, 'deletePhoto']);
     Route::post('cotations/{cotation}/dupliquer', [CotationController::class, 'dupliquer']);
@@ -317,8 +325,8 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
     Route::get('factures/export', [FactureController::class, 'export'])->middleware('journal:liste des factures');
     Route::get('factures/non-facturees', [FactureController::class, 'nonFacturees']);
     Route::get('factures/a-trier', [FactureController::class, 'aTrier']);
-    Route::post('factures/trier', [FactureController::class, 'trier'])->middleware('role:owner,admin,super_admin');
-    Route::post('factures/trier/defaire', [FactureController::class, 'defaireTri'])->middleware('role:owner,admin,super_admin');
+    Route::post('factures/trier', [FactureController::class, 'trier'])->middleware('role:owner,admin,super_admin,comptable');
+    Route::post('factures/trier/defaire', [FactureController::class, 'defaireTri'])->middleware('role:owner,admin,super_admin,comptable');
     Route::post('factures', [FactureController::class, 'storeStandalone']);
     Route::get('factures/{facture}', [FactureController::class, 'show'])->whereNumber('facture');
     Route::patch('factures/{facture}', [FactureController::class, 'update']);
@@ -359,7 +367,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
     // Paiements
     Route::get('dashboard', [DashboardController::class, 'index']);
     // Ce que chaque membre a vendu et encaissé dans le mois (responsables)
-    Route::get('dashboard/equipe', [DashboardController::class, 'equipe'])->middleware('role:owner,admin,super_admin');
+    Route::get('dashboard/equipe', [DashboardController::class, 'equipe'])->middleware('role:owner,admin,super_admin,comptable');
     Route::get('rappels', [RappelController::class, 'index']);
     // Membres de l'agence (nom et photo) pour le filtre « Membre » du journal
     Route::get('equipe', [UserController::class, 'equipe']);

@@ -21,7 +21,7 @@ class Tache extends Model
 
     /** Ce qu'une tâche peut concerner : modèle et page. */
     public const SUJETS = [
-        'cotation'    => [Cotation::class, '/cotations/'],
+        'cotation'    => [Cotation::class, '/devis/'],
         'depart'      => [VoyageDepart::class, '/departs/'],
         'inscription' => [Inscription::class, '/inscriptions/'],
         'reservation' => [Reservation::class, '/reservations/'],

@@ -132,7 +132,7 @@ class DossierController extends Controller
     /** DELETE /dossiers/{dossier}/facture {motif} : chaque achat retrouve sa facture (responsables). */
     public function defacturer(Request $request, Dossier $dossier)
     {
-        abort_unless(in_array($request->user()?->role, [User::ROLE_OWNER, User::ROLE_ADMIN, User::ROLE_SUPER_ADMIN], true), 403, 'Seul un responsable peut annuler la facture du dossier.');
+        abort_unless(in_array($request->user()?->role, User::ROLES_FINANCES, true), 403, 'Seul un responsable ou le comptable peut annuler la facture du dossier.');
         $data = $request->validate(['motif' => ['nullable', 'string', 'max:500']]);
         $f = $dossier->factureActive();
         abort_unless((bool) $f, 404, "Ce dossier n'a pas de facture.");

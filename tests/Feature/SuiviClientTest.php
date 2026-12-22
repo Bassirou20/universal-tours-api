@@ -117,7 +117,8 @@ class SuiviClientTest extends TestCase
         $this->enClient();
         $res = $this->getJson("/api/suivi/{$token}")->assertOk()
             ->assertJsonPath('titre', 'Dakar – Paris')->assertJsonPath('reference', $r['reference'])
-            ->assertJsonPath('etapes.courante', 2)->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+            ->assertJsonPath('etapes.courante', 2)->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+            ->assertJsonPath('nature', "Billet d'avion")->assertJsonPath('depart', now()->addDays(20)->toDateString());
         $this->assertEquals(275000, $res->json('reglement.reste'));
         $this->assertSame('77 111 22 33', $res->json('agence.moyens.0.valeur'));
 

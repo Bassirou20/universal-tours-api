@@ -27,7 +27,7 @@ class ErreurClaire
         Models\Paiement::class => ['Ce paiement', false],
         Models\DemandeVisa::class => ['Cette demande de visa', true],
         Models\Inscription::class => ['Cette inscription', true],
-        Models\Cotation::class => ['Cette cotation', true],
+        Models\Cotation::class => ['Ce devis', false],
         Models\Dossier::class => ['Ce dossier', false],
         Models\Voyage::class => ['Ce voyage', false],
         Models\VoyageDepart::class => ['Ce départ', false],

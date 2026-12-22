@@ -23,14 +23,20 @@ class Depense extends Model
         'mode_paiement',
         'statut',
         'reservation_id',
+        'demande_visa_id',
         'depart_id',
         'notes',
     ];
 
-    /** Dépense tenue par l'application (ex. achat d'une réservation) : non modifiable à la main. */
+    /** Dépense tenue par l'application (achat d'une réservation, TVA à reverser) : non modifiable à la main. */
     public function estAutomatique(): bool
     {
-        return $this->source === \App\Services\ReservationDepenseService::SOURCE;
+        return in_array($this->source, [\App\Services\ReservationDepenseService::SOURCE, \App\Services\TvaDepenseService::SOURCE], true);
+    }
+
+    public function estTva(): bool
+    {
+        return $this->source === \App\Services\TvaDepenseService::SOURCE;
     }
 
     protected $casts = [
@@ -47,5 +53,11 @@ class Depense extends Model
     public function reservation()
     {
         return $this->belongsTo(Reservation::class);
+    }
+
+    /** Demande de visa dont c'est la TVA à reverser. */
+    public function demandeVisa()
+    {
+        return $this->belongsTo(DemandeVisa::class)->withTrashed();
     }
 }

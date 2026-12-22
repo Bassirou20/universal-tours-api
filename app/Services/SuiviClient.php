@@ -56,10 +56,13 @@ class SuiviClient
         return [
             'agence'        => self::agence(Agency::find($lien->agency_id)),
             'type'          => $visa ? 'visa' : $d->type,
+            'nature'        => $visa ? 'Visa' : (string) $d->type_label,
             'reference'     => $d->reference,
             'client'        => self::nom($d->client),
             'titre'         => $visa ? 'Visa ' . $d->pays_destination : self::titreReservation($d),
             'sous_titre'    => $visa ? self::sousTitreVisa($d) : self::sousTitreReservation($d),
+            // Le jour du départ, pour le compte à rebours en tête de page
+            'depart'        => $visa ? ($d->date_voyage ? Carbon::parse($d->date_voyage)->toDateString() : null) : self::debut($d),
             'annule'        => $annule,
             'etapes'        => $annule ? null : ($visa ? self::etapesVisa($d) : self::etapesReservation($d)),
             'details'       => $visa ? self::detailsVisa($d) : self::detailsReservation($d),
@@ -96,6 +99,7 @@ class SuiviClient
         return [
             'agence'          => self::agence(Agency::find($lien->agency_id)),
             'type'            => 'dossier',
+            'nature'          => 'Dossier',
             'reference'       => $d->reference,
             'client'          => self::nom($d->client),
             'titre'           => $d->titre ?: 'Votre voyage',
@@ -103,6 +107,7 @@ class SuiviClient
                 $n ? $n . ' prestation' . ($n > 1 ? 's' : '') : null,
                 $premier ? 'premier départ le ' . self::date($premier) : null,
             ])) ?: null,
+            'depart'          => $premier,
             'annule'          => $annule,
             'etapes'          => null,
             'details'         => [],
@@ -122,15 +127,23 @@ class SuiviClient
     private static function elementReservation(Reservation $r): array
     {
         $annule = self::estAnnule($r);
-        $debut = $r->flightDetails?->date_depart ?? $r->hotelDetails?->date_arrivee ?? $r->carDetails?->date_prise
-            ?? $r->assuranceDetails?->date_debut ?? $r->date_depart;
+        $debut = self::debut($r);
 
         return [
             'type' => 'reservation', 'id' => $r->id, 'reference' => (string) $r->reference, 'nature' => (string) $r->type_label,
             'titre' => self::titreReservation($r), 'sous_titre' => self::sousTitreReservation($r), 'annule' => $annule,
             'etapes' => $annule ? null : self::etapesReservation($r), 'details' => self::detailsReservation($r), 'pieces' => null,
-            'date' => $debut ? Carbon::parse($debut)->toDateString() : null,
+            'date' => $debut,
         ];
+    }
+
+    /** Premier jour de la prestation (vol, arrivée à l'hôtel, prise du véhicule, début de l'assurance). */
+    private static function debut(Reservation $r): ?string
+    {
+        $d = $r->flightDetails?->date_depart ?? $r->hotelDetails?->date_arrivee ?? $r->carDetails?->date_prise
+            ?? $r->assuranceDetails?->date_debut ?? $r->date_depart;
+
+        return $d ? Carbon::parse($d)->toDateString() : null;
     }
 
     private static function elementVisa(DemandeVisa $v): array

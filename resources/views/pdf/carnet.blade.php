@@ -41,6 +41,8 @@
     .jours tr { page-break-inside: avoid; }
     .pastille { width: 28px; height: 19px; padding-top: 9px; border-radius: 14px; color: #fff; text-align: center; font-weight: bold; font-size: 9.5px; line-height: 1; }
     .j-titre { font-weight: bold; font-size: 11px; }
+    .j-photos { margin-top: 5px; }
+    .j-photos img { width: 118px; margin-right: 5px; vertical-align: top; }
     .j-date { color: #6b7280; font-size: 9px; }
     .res td { border-bottom: 1px solid #e5e7eb; padding: 8px 8px 8px 0; }
     .res tr { page-break-inside: avoid; }
@@ -120,6 +122,9 @@
                 <div class="j-date">{{ $jour($j['date']) }}</div>
                 <div class="j-titre">{{ $j['titre'] ?: ($j['texte'] ? '' : 'Journée libre') }}</div>
                 @if($j['texte'])<div>{!! nl2br(e($j['texte'])) !!}</div>@endif
+                @if(! empty($j['photos']))
+                <div class="j-photos">@foreach($j['photos'] as $src)<img src="{{ $src }}" alt="">@endforeach</div>
+                @endif
             </td>
         </tr>
         @endforeach

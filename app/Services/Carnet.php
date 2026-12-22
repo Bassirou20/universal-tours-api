@@ -142,6 +142,9 @@ class Carnet
             'rendez_vous' => $d->rendez_vous, 'contact' => $d->contact_sur_place,
             'jours' => collect((array) $v?->programme)->values()->map(fn ($j, $k) => [
                 'date' => $d->date_depart?->copy()->addDays($k)->toDateString(), 'titre' => $j['titre'] ?? '', 'texte' => $j['texte'] ?? '',
+                // Photos du jour, en vignettes (le PDF reste léger)
+                'photos' => collect(\App\Support\PhotosProgramme::propres((int) $v->agency_id, $j['photos'] ?? []))
+                    ->map(fn ($n) => \App\Support\PhotosProgramme::pourPdf((int) $v->agency_id, $n))->filter()->values()->all(),
             ])->all(),
             // Un programme écrit d'un bloc, pour les voyages sans jour par jour
             'texte' => blank($v?->programme) ? $v?->description : null,

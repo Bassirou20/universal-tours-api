@@ -57,6 +57,7 @@ class UpdateReservationRequest extends FormRequest
             'passengers.*.prenom' => ['nullable', 'string', 'max:100'],
             'passengers.*.passport' => ['nullable', 'string', 'max:80'],
             'passengers.*.sexe' => ['nullable', 'in:M,F'],
+            'passengers.*.pnr' => ['nullable', 'string', 'max:50'],
 
             // Champs vol (root) - tous optionnels + NULLABLE
             'ville_depart'  => ['sometimes', 'nullable', 'string', 'max:100'],

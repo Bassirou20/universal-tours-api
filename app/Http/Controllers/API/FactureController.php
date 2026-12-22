@@ -303,7 +303,7 @@ class FactureController extends Controller
 
     private function responsable(Request $request, string $action): void
     {
-        abort_unless(in_array($request->user()?->role, [User::ROLE_OWNER, User::ROLE_ADMIN, User::ROLE_SUPER_ADMIN], true), 403, "Seul un responsable peut {$action}.");
+        abort_unless(in_array($request->user()?->role, User::ROLES_FINANCES, true), 403, "Seul un responsable ou le comptable peut {$action}.");
     }
 
     /** La facture avec son état réel, son client et son dossier. */

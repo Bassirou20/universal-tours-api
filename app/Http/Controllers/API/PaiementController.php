@@ -178,8 +178,8 @@ class PaiementController extends Controller
 
     private function responsable(Request $request): void
     {
-        abort_unless(in_array($request->user()?->role, [User::ROLE_OWNER, User::ROLE_ADMIN, User::ROLE_SUPER_ADMIN], true), 403,
-            'Seul un responsable peut modifier ou annuler un paiement.');
+        abort_unless(in_array($request->user()?->role, User::ROLES_FINANCES, true), 403,
+            'Seul un responsable ou le comptable peut modifier ou annuler un paiement.');
     }
 
     private function ligne(Paiement $p, ?float $montantLot = null): array

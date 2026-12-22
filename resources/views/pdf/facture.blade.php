@@ -47,7 +47,9 @@
         .echeances th { background: #a6a6a6; border: 1px solid #000; text-align: left; padding: 4px 5px; font-size: 9.5px; }
         .echeances td { border: 1px solid #000; padding: 4px 5px; font-size: 9.5px; }
 
-        .direction { text-align: right; margin-top: 22px; padding-right: 60px; font-size: 11px; }
+        .direction { margin-top: 22px; }
+        /* « La Direction » et, centré juste dessous, le cachet de l'agence */
+        .direction td.signe { width: 40%; text-align: center; font-size: 11px; }
         .direction img { max-width: 160px; max-height: 85px; margin-top: 4px; }
 
         .pied { position: fixed; bottom: -56px; left: 0; right: 0; text-align: center; font-family: 'Times New Roman', serif; font-size: 8px; color: #333; border-top: 1px solid #000; padding-top: 3px; line-height: 1.4; }
@@ -233,10 +235,12 @@
 </table>
 @endif
 
-<div class="direction">
-    La Direction
-    @if($cachet)<br><img src="{{ $cachet }}" alt="Cachet et signature">@endif
-</div>
+<table class="direction"><tr>
+    <td></td>
+    <td class="signe">La Direction
+        @if($cachet)<br><img src="{{ $cachet }}" alt="Cachet et signature">@endif
+    </td>
+</tr></table>
 
 </body>
 </html>

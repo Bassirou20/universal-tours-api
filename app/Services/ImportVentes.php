@@ -432,7 +432,8 @@ class ImportVentes
         $r->timestamps = true;
         $mots = preg_split('/\s+/', $l['benef'], -1, PREG_SPLIT_NO_EMPTY);
         $nom = array_pop($mots) ?? $l['benef'];
-        $p = $r->participants()->create(['role' => $l['assurance'] ? 'beneficiary' : 'passenger', 'nom' => $nom, 'prenom' => $mots ? implode(' ', $mots) : null]);
+        $pnr = ! $l['assurance'] && $l['pnr'] && $l['pnr'] !== '-' ? mb_substr($l['pnr'], 0, 50) : null;
+        $p = $r->participants()->create(['role' => $l['assurance'] ? 'beneficiary' : 'passenger', 'nom' => $nom, 'prenom' => $mots ? implode(' ', $mots) : null, 'pnr' => $pnr]);
         if ($l['assurance']) {
             $r->assuranceDetails()->create(['libelle' => mb_substr($l['itin'] ?: 'Assurance', 0, 150), 'date_debut' => $l['depart'] ?? $l['date']]);
         } else {

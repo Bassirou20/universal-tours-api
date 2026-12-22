@@ -33,6 +33,10 @@ class User extends Authenticatable
     public const ROLE_OWNER       = 'owner';         // Propriétaire d'une agence
     public const ROLE_ADMIN       = 'admin';         // Admin d'agence
     public const ROLE_AGENT       = 'agent';         // Agent classique
+    public const ROLE_COMPTABLE   = 'comptable';     // Finances ; consulte le reste sans le modifier
+
+    /** Qui gère l'argent de l'agence : annulations, chiffre d'affaires, marges, tri des factures. */
+    public const ROLES_FINANCES = [self::ROLE_OWNER, self::ROLE_ADMIN, self::ROLE_SUPER_ADMIN, self::ROLE_COMPTABLE];
 
     /**
      * The attributes that are mass assignable.
@@ -118,5 +122,16 @@ class User extends Authenticatable
     public function isAdmin(): bool
     {
         return in_array($this->role, [self::ROLE_OWNER, self::ROLE_ADMIN], true);
+    }
+
+    public function isComptable(): bool
+    {
+        return $this->role === self::ROLE_COMPTABLE;
+    }
+
+    /** Responsable ou comptable : les droits sur l'argent. */
+    public function gereLesFinances(): bool
+    {
+        return in_array($this->role, self::ROLES_FINANCES, true);
     }
 }

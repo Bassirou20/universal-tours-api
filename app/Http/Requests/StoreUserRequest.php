@@ -41,7 +41,7 @@ class StoreUserRequest extends FormRequest
             'email' => ['required', Saisie::EMAIL, 'max:255', 'unique:users,email'],
             // "agent" est le rôle canonique ; "employee" reste accepté (legacy
             // frontend) et sera normalisé en "agent" par le contrôleur.
-            'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, 'employee'])],
+            'role' => ['required', Rule::in([User::ROLE_ADMIN, User::ROLE_AGENT, User::ROLE_COMPTABLE, 'employee'])],
             'actif' => ['nullable', Rule::in([0,1,true,false])],
             // Facultatif : sans mot de passe, un mot de passe provisoire est créé et montré une fois
             'password' => ['nullable','string', Password::defaults()],

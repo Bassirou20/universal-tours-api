@@ -95,7 +95,7 @@ class CotationDepenseService
             'reference'       => $c->reference,
             'montant'         => $montant,
             'statut'          => 'en_attente',
-            'notes'           => "Coût prévu dans la cotation {$c->reference}. À ajuster au prix réel du fournisseur.",
+            'notes'           => "Coût prévu dans le devis {$c->reference}. À ajuster au prix réel du fournisseur.",
         ]);
         $depense->source = self::SOURCE;
         $depense->save();

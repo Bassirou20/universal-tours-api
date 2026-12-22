@@ -88,8 +88,11 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
 }
 
 /* Signature */
-.sig { text-align:right; font-size:10px; margin-top:14px; }
-.sig-line { border-top:1px solid #ccc; width:150px; margin:20px 0 0 auto; }
+.sig { width:100%; border-collapse:collapse; margin-top:14px; }
+.sig td { border:none; padding:0; }
+/* « La Direction » et, centré juste dessous, le cachet de l'agence */
+.sig td.signe { width:42%; text-align:center; font-size:10px; }
+.sig-line { border-top:1px solid #ccc; width:150px; margin:20px auto 0 auto; }
 
 /* Footer */
 .footer {
@@ -451,7 +454,7 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
 
 {{-- Signature (cachet de l'agence s'il est enregistré) --}}
 @php $cachet = ($agency ?? null)?->cachetFilePath(); @endphp
-<div class="sig">
+<table class="sig"><tr><td></td><td class="signe">
   <strong>La Direction – {{ $agencyName }}</strong><br>
   @if($cachet)
     <img src="{{ $cachet }}" alt="Cachet et signature" style="max-width:150px; max-height:80px; margin-top:4px;">
@@ -459,7 +462,7 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
     <span style="color:#aaa; font-size:9px;">Signature &amp; Cachet</span>
     <div class="sig-line"></div>
   @endif
-</div>
+</td></tr></table>
 
 </div>
 

@@ -77,6 +77,9 @@ class StoreReservationRequest extends FormRequest
             'passengers.*.prenom' => ['nullable', 'string', 'max:100'],
             'passengers.*.passport' => ['nullable', 'string', 'max:50'],
             'passengers.*.sexe' => ['nullable', 'in:M,F'],
+            // Un PNR par passager (le client qui voyage a le sien dans client_pnr)
+            'passengers.*.pnr' => ['nullable', 'string', 'max:50'],
+            'client_pnr' => ['nullable', 'string', 'max:50'],
 
 
             /* ================= BILLET AVION : détails vol ================= */

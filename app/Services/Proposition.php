@@ -95,6 +95,7 @@ class Proposition
             'photo'     => (bool) $c->photoFilePath(),
             'programme' => collect((array) $c->programme)->values()->map(fn ($j) => [
                 'titre' => trim((string) ($j['titre'] ?? '')), 'texte' => trim((string) ($j['texte'] ?? '')),
+                'photos' => \App\Support\PhotosProgramme::propres((int) $c->agency_id, $j['photos'] ?? []),
             ])->all(),
             'inclus'    => self::inclus($c), 'conditions' => trim((string) $c->conditions) ?: null,
             'prix'      => self::prix($calcul),

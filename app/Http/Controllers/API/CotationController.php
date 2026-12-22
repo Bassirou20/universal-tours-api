@@ -109,7 +109,7 @@ class CotationController extends Controller
     public function destroy(Cotation $cotation)
     {
         $cotation->delete();
-        return response()->json(['message' => 'Cotation supprimée.']);
+        return response()->json(['message' => 'Devis supprimé.']);
     }
 
     /**
@@ -185,7 +185,7 @@ class CotationController extends Controller
     {
         $deja = fn (?Cotation $c) => $c && ($c->inscription_id || $c->reservation_id);
         if ($deja($cotation)) {
-            return response()->json(['message' => 'Cette cotation a déjà été acceptée.'], 422);
+            return response()->json(['message' => 'Ce devis a déjà été accepté.'], 422);
         }
         if (! $cotation->client_id) {
             return response()->json([
@@ -218,7 +218,7 @@ class CotationController extends Controller
         $inscription = DB::transaction(function () use ($cotation, $deja, $formule, &$depenses) {
             // Deux clics simultanés ne créent pas deux inscriptions
             $verrou = Cotation::whereKey($cotation->id)->lockForUpdate()->first();
-            abort_if($deja($verrou), 422, 'Cette cotation a déjà été acceptée.');
+            abort_if($deja($verrou), 422, 'Ce devis a déjà été accepté.');
             if ($formule) {
                 $cotation->forceFill(['formule_choisie' => $formule])->save();
             }
@@ -250,7 +250,7 @@ class CotationController extends Controller
 
             $inscription = InscriptionService::creer([
                 'depart_id' => $depart->id, 'client_id' => $cotation->client_id, 'lignes' => $lignes, 'cle' => "cotation-{$cotation->id}",
-                'notes' => "Inscription issue de la cotation {$cotation->reference}.",
+                'notes' => "Inscription issue du devis {$cotation->reference}.",
             ], (int) $cotation->agency_id, auth()->id());
             $parLigne = [];
             $depenses = CotationDepenseService::creer($cotation, $depart, $inscription, $parLigne);
@@ -263,7 +263,7 @@ class CotationController extends Controller
         });
 
         return response()->json([
-            'message'     => 'Inscription créée à partir de la cotation.',
+            'message'     => 'Inscription créée à partir du devis.',
             'inscription' => $inscription->only(['id', 'reference', 'montant_total']),
             'depenses'    => $depenses,
             'cotation'    => $this->present($cotation->fresh()),
@@ -324,7 +324,8 @@ class CotationController extends Controller
                 return collect($mots)->every(fn ($m) => str_contains($texte, $m));
             })
             ->sortByDesc('updated_at')->unique(fn ($p) => md5(json_encode($p['programme'])))->take(15)->values()
-            ->map(fn ($p) => ['jours' => array_values(array_map(fn ($j) => ['titre' => (string) ($j['titre'] ?? ''), 'texte' => (string) ($j['texte'] ?? '')], (array) $p['programme']))]
+            ->map(fn ($p) => ['jours' => array_values(array_map(fn ($j) => ['titre' => (string) ($j['titre'] ?? ''), 'texte' => (string) ($j['texte'] ?? ''),
+                'photos' => array_values(array_filter((array) ($j['photos'] ?? []), 'is_string'))], (array) $p['programme']))]
                 + array_diff_key($p, ['programme' => 1, 'updated_at' => 1]));
 
         return response()->json(['data' => $liste]);
@@ -449,9 +450,12 @@ class CotationController extends Controller
             $data['formules'] = count($f) >= 2 ? $f : null;
         }
         if (array_key_exists('programme', $data)) {
-            $jours = array_values(array_filter(array_map(fn ($j) => [
+            $agence = (int) \App\Support\Tenant::id();
+            $jours = array_values(array_filter(array_map(fn ($j) => array_filter([
                 'titre' => trim((string) ($j['titre'] ?? '')), 'texte' => trim((string) ($j['texte'] ?? '')),
-            ], (array) ($data['programme'] ?? [])), fn ($j) => $j['titre'] !== '' || $j['texte'] !== ''));
+                'photos' => \App\Support\PhotosProgramme::propres($agence, $j['photos'] ?? []),
+            ], fn ($v, $k) => $k !== 'photos' || $v, ARRAY_FILTER_USE_BOTH), (array) ($data['programme'] ?? [])),
+                fn ($j) => $j['titre'] !== '' || $j['texte'] !== '' || ! empty($j['photos'])));
             $data['programme'] = $jours ?: null;
         }
 
@@ -483,6 +487,8 @@ class CotationController extends Controller
             'programme'         => ['sometimes', 'nullable', 'array', 'max:60'],
             'programme.*.titre' => ['nullable', 'string', 'max:150'],
             'programme.*.texte' => ['nullable', 'string', 'max:3000'],
+            'programme.*.photos'   => ['nullable', 'array', 'max:' . \App\Support\PhotosProgramme::MAX],
+            'programme.*.photos.*' => ['string', \App\Support\PhotosProgramme::regle()],
             'gain_mode'       => ['sometimes', Rule::in(CotationReglages::MODES)],
             'gain_montant'    => ['sometimes', 'numeric', 'min:0', 'max:999999999'],
             'prix_impose'     => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999'],

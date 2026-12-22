@@ -20,6 +20,7 @@ class Participant extends Model
         'passeport',
         'remarques',
         'role',
+        'pnr',
         'produit_id',
         'reservation_id',
     ];

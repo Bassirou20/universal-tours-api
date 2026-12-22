@@ -60,7 +60,7 @@ class DashboardController extends Controller
             'inscriptions_mois'       => Inscription::query()->where('statut', Inscription::INSCRIT)
                 ->where('created_at', '>=', $monthStart)->count(),
             // Ce que l'agence gagne : responsables seulement (les agents ne voient pas la marge)
-            'marge_mois'              => in_array($request->user()?->role, ['owner', 'admin', 'super_admin'], true) ? (function () use ($monthStart, $today) {
+            'marge_mois'              => in_array($request->user()?->role, \App\Models\User::ROLES_FINANCES, true) ? (function () use ($monthStart, $today) {
                 $l = VentesDuMois::lignes($monthStart, $today);
 
                 return ['nombre' => $l->count(), 'ventes' => round((float) $l->sum('total'), 2), 'marge' => round((float) $l->whereNotNull('frais')->sum('frais'), 2),

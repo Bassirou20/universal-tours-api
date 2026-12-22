@@ -108,6 +108,8 @@ class Kernel extends HttpKernel
 
 
          'role' => \App\Http\Middleware\RoleMiddleware::class,
+         // Profil Comptable : l'argent de l'agence ; le reste en lecture
+         'profil.comptable' => \App\Http\Middleware\ProfilComptable::class,
 
          // Multi-tenancy : définit l'agence courante après auth:sanctum
          'tenant' => \App\Http\Middleware\SetTenantContext::class,

@@ -212,7 +212,7 @@ class Rappels
             ->with(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom', 'telephone', 'passeport_expiration'), 'lien'])
             ->orderBy('envoyee_le')->limit(self::LIMITE)->get()
             ->map(fn (Cotation $c) => [
-                'source' => 'cotation', 'id' => $c->id, 'url' => "/cotations/{$c->id}", 'reference' => $c->reference,
+                'source' => 'cotation', 'id' => $c->id, 'url' => "/devis/{$c->id}", 'reference' => $c->reference,
                 'type' => 'cotation', 'date' => $c->envoyee_le->toDateString(), 'retour' => null,
                 'detail' => $c->titre, 'trajet' => null,
                 ...self::client($c->client),
@@ -462,7 +462,7 @@ class Rappels
         'passeports' => ['passeport à vérifier', 'passeports à vérifier'],
         'devis'      => ['devis pas encore confirmé', 'devis pas encore confirmés'],
         'visas'      => ['visa pas encore obtenu', 'visas pas encore obtenus'],
-        'cotations'  => ['cotation à relancer', 'cotations à relancer'],
+        'cotations'  => ['devis à relancer', 'devis à relancer'],
     ];
 
     /** « 2 départs avec un reste à payer, 1 passeport à vérifier » */
