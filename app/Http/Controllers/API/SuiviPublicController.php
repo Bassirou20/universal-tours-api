@@ -19,6 +19,7 @@ use App\Support\FichiersPrives;
 use App\Support\RecuPdf;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use App\Support\NomDocument;
 
 /**
  * Page de suivi ouverte par le client (sans compte). Le middleware `lien.suivi`
@@ -73,7 +74,7 @@ class SuiviPublicController extends Controller
         $d = $lien->dossier();
         [$paiement, $facture, $modes] = SuiviClient::paiementPourRecu($d, $id);
 
-        return RecuPdf::paiement($paiement, $facture, $modes, SuiviClient::reglement($d), $d->reference)->stream("recu-{$paiement->id}.pdf", ['Attachment' => false]);
+        return RecuPdf::paiement($paiement, $facture, $modes, SuiviClient::reglement($d), $d->reference)->stream(NomDocument::recu($paiement, $facture));
     }
 
     public function document(Request $request, string $token, int $id)

@@ -85,7 +85,7 @@ class EmailsApplicationTest extends TestCase
             $this->assertTrue($m->hasReplyTo('contact@teranga.test'));
             $this->assertTrue($m->hasSubject('Votre facture'));
             $this->assertCount(1, $m->pieces);
-            $this->assertSame("facture-{$f->numero}.pdf", $m->pieces[0]['nom']);
+            $this->assertSame("Facture {$f->numero}.pdf", $m->pieces[0]['nom']);
             $this->assertStringStartsWith('%PDF', $m->pieces[0]['contenu']);
             $html = $m->render();
             $this->assertMatchesRegularExpression('#Voici votre <strong[^>]*>facture</strong>#', $html);

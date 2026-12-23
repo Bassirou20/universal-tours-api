@@ -60,18 +60,19 @@ class PiecesClient
     public static function pdf(string $type, int $id): array
     {
         $m = self::verifier($type, $id);
-        [$nom, $reponse] = match ($type) {
-            'facture' => ["facture-{$m->numero}.pdf", app(FactureController::class)->pdfClient($m)],
-            'recu' => ["recu-paiement-{$m->id}.pdf", app(PaiementController::class)->recu($m)],
-            'avoir' => ["recu-{$m->reference}.pdf", app(AvoirController::class)->recu($m)],
-            'devis' => ['devis-' . ($m->reference ?: $m->id) . '.pdf', app(ReservationController::class)->devisPdf($m)],
-            'cotation' => ['proposition-' . ($m->reference ?: $m->id) . '.pdf', app(CotationController::class)->pdf($m)],
-            'carnet' => ["carnet-de-voyage-{$m->reference}.pdf", app(ProductionController::class)->carnet($m)],
-            'carnet_dossier' => ["carnet-de-voyage-{$m->reference}.pdf", app(ProductionController::class)->carnetDossier($m)],
-            'bon_reservation' => ['bon-' . ($m->reference ?: $m->id) . '.pdf', app(ProductionController::class)->bonReservation($m)],
+        $reponse = match ($type) {
+            'facture' => app(FactureController::class)->pdfClient($m),
+            'recu' => app(PaiementController::class)->recu($m),
+            'avoir' => app(AvoirController::class)->recu($m),
+            'devis' => app(ReservationController::class)->devisPdf($m),
+            'cotation' => app(CotationController::class)->pdf($m),
+            'carnet' => app(ProductionController::class)->carnet($m),
+            'carnet_dossier' => app(ProductionController::class)->carnetDossier($m),
+            'bon_reservation' => app(ProductionController::class)->bonReservation($m),
         };
 
-        return ['nom' => preg_replace('/[^A-Za-z0-9._-]+/', '-', $nom), 'contenu' => (string) $reponse->getContent()];
+        // Le nom que le bouton « PDF » de l'appli donne aussi ({@see NomDocument})
+        return ['nom' => NomDocument::depuis($reponse) ?? "{$type}-{$id}.pdf", 'contenu' => (string) $reponse->getContent()];
     }
 
     /** Lien public du document, valable {@see JOURS} jours. */

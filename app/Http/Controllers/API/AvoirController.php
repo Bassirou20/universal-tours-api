@@ -10,6 +10,7 @@ use App\Services\AvoirService;
 use App\Support\RecuPdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Support\NomDocument;
 
 class AvoirController extends Controller
 {
@@ -85,7 +86,7 @@ class AvoirController extends Controller
     {
         abort_if($avoir->annule_le !== null, 422, "Il n'y a pas de reçu pour un mouvement annulé.");
 
-        return RecuPdf::avoir($avoir)->stream("recu-{$avoir->reference}.pdf", ['Attachment' => false]);
+        return RecuPdf::avoir($avoir)->stream(NomDocument::avoir($avoir));
     }
 
     // ─── Statistiques globales du portefeuille (KPI) ──────────────────────────

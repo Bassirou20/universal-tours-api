@@ -19,6 +19,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Support\NomDocument;
 
 /** Départs d'un voyage : dates, places, inscrits, bilan. */
 class VoyageDepartController extends Controller
@@ -182,7 +183,7 @@ class VoyageDepartController extends Controller
         $agency = Agency::find($depart->agency_id);
 
         return Pdf::loadView('pdf.depart_liste', ['depart' => $depart, 'agency' => $agency, 'logoPath' => $agency?->logoFilePath()])
-            ->setPaper('a4')->stream('liste-' . $depart->date_depart->format('Y-m-d') . '.pdf', ['Attachment' => false]);
+            ->setPaper('a4')->stream(NomDocument::depart('Liste des inscrits', $depart));
     }
 
     // ────────────────────────────────────────────────────────────────────────

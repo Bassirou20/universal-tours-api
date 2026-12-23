@@ -26,7 +26,8 @@ return [
 
     'allowed_headers' => ['*'],
 
-    'exposed_headers' => [],
+    // Le site lit le nom des PDF (« Facture FAC-… - client.pdf ») pour les enregistrer sous ce nom
+    'exposed_headers' => ['Content-Disposition'],
 
     'max_age' => 0,
 

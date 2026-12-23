@@ -8,6 +8,7 @@ use App\Support\Tenant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use App\Support\NomDocument;
 
 /**
  * Les documents qui accompagnent un message WhatsApp.
@@ -66,7 +67,7 @@ class DocumentPartageController extends Controller
 
         return response($pdf['contenu'], 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="' . $pdf['nom'] . '"',
+            'Content-Disposition' => NomDocument::disposition($pdf['nom']),
             'Cache-Control' => 'private, no-store',
             'X-Robots-Tag' => 'noindex, nofollow',
         ]);

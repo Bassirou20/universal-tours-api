@@ -20,6 +20,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
+use App\Support\NomDocument;
 
 class FactureController extends Controller
 {
@@ -298,7 +299,7 @@ class FactureController extends Controller
             'facture' => $facture, 'pay' => $pay, 'logoPath' => $agency?->logoFilePath(), 'agency' => $agency,
             'lignesDossier' => $facture->estGroupe() ? FactureDossier::lignes($facture)->reject(fn ($l) => $l['annulee'])->values() : null,
             'echeances' => Echeancier::etats($facture, (float) $pay['paid']),
-        ])->setPaper('a4')->stream("facture-{$facture->numero}.pdf", ['Attachment' => false]);
+        ])->setPaper('a4')->stream(NomDocument::facture($facture));
     }
 
     private function responsable(Request $request, string $action): void

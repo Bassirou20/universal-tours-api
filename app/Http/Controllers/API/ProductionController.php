@@ -15,6 +15,7 @@ use App\Services\VoyageursDepart;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use App\Support\NomDocument;
 
 /**
  * Production d'un départ : prestations à réserver, bons d'échange, carnets de voyage et liste
@@ -74,7 +75,7 @@ class ProductionController extends Controller
     {
         abort_unless((bool) $prestation->bon_numero, 404, "Ce bon d'échange n'a pas encore été émis.");
 
-        return $this->pdf('bon', ['b' => Carnet::bonPrestation($prestation)], (int) $prestation->agency_id, "bon-{$prestation->bon_numero}");
+        return $this->pdf('bon', ['b' => Carnet::bonPrestation($prestation)], (int) $prestation->agency_id, NomDocument::bonPrestation($prestation));
     }
 
     /** GET /reservations/{reservation}/bon (PDF) : hôtel ou voiture confirmés */
@@ -82,19 +83,19 @@ class ProductionController extends Controller
     {
         $b = Carnet::bonReservation($reservation);
 
-        return $this->pdf('bon', ['b' => $b], (int) $reservation->agency_id, "bon-{$b['numero']}");
+        return $this->pdf('bon', ['b' => $b], (int) $reservation->agency_id, NomDocument::bonReservation($reservation, (string) $b['numero']));
     }
 
     /** GET /inscriptions/{inscription}/carnet (PDF) */
     public function carnet(Inscription $inscription)
     {
-        return $this->pdf('carnet', ['k' => Carnet::pourInscription($inscription)], (int) $inscription->agency_id, "carnet-{$inscription->reference}");
+        return $this->pdf('carnet', ['k' => Carnet::pourInscription($inscription)], (int) $inscription->agency_id, NomDocument::carnet($inscription));
     }
 
     /** GET /dossiers/{dossier}/carnet (PDF) */
     public function carnetDossier(Dossier $dossier)
     {
-        return $this->pdf('carnet', ['k' => Carnet::pourDossier($dossier)], (int) $dossier->agency_id, "carnet-{$dossier->reference}");
+        return $this->pdf('carnet', ['k' => Carnet::pourDossier($dossier)], (int) $dossier->agency_id, NomDocument::carnetDossier($dossier));
     }
 
     /** GET /departs/{depart}/participants (PDF pour le prestataire, sans prix ni paiement) */
@@ -103,11 +104,12 @@ class ProductionController extends Controller
         $depart->load('voyage');
 
         return $this->pdf('participants', ['depart' => $depart] + VoyageursDepart::participants($depart), (int) $depart->agency_id,
-            'participants-' . $depart->date_depart->format('Y-m-d'), 'landscape');
+            NomDocument::depart('Participants', $depart), 'landscape');
     }
 
     // ────────────────────────────────────────────────────────────────────────
 
+    /** @param string $nom nom du fichier ({@see NomDocument}) */
     private function pdf(string $vue, array $donnees, int $agencyId, string $nom, string $sens = 'portrait')
     {
         $agency = Agency::find($agencyId);
@@ -115,7 +117,7 @@ class ProductionController extends Controller
         // Seuls les caractères utilisés sont mis dans le fichier : dix fois plus léger à envoyer
         return Pdf::setOption(['isFontSubsettingEnabled' => true])
             ->loadView("pdf.{$vue}", $donnees + ['agency' => $agency, 'logoPath' => $agency?->logoFilePath()])
-            ->setPaper('a4', $sens)->stream(preg_replace('/[^A-Za-z0-9._-]+/', '-', $nom) . '.pdf', ['Attachment' => false]);
+            ->setPaper('a4', $sens)->stream($nom);
     }
 
     private function present(DepartPrestation $p): array

@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
+use App\Support\NomDocument;
 
 class PaiementController extends Controller
 {
@@ -74,7 +75,7 @@ class PaiementController extends Controller
         $paye = FactureDossier::paye($f);
 
         return RecuPdf::paiement($paiement, $f, $modes, ['total' => (float) $f->montant_total, 'paye' => $paye, 'reste' => max(0, (float) $f->montant_total - $paye)])
-            ->stream("recu-{$paiement->id}.pdf", ['Attachment' => false]);
+            ->stream(NomDocument::recu($paiement, $f));
     }
 
     /**

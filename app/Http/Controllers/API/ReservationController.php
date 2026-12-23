@@ -25,6 +25,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Str;
+use App\Support\NomDocument;
 
 
 class ReservationController extends Controller
@@ -1285,7 +1286,7 @@ public function devisPdf(Reservation $reservation)
         'agency'       => $agency,
     ])->setPaper('a4');
 
-    return $pdf->stream("devis-{$devis['numero']}.pdf");
+    return $pdf->stream(NomDocument::devis($reservation, $devis['numero']));
 }
 
 /**

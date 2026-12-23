@@ -21,6 +21,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
+use App\Support\NomDocument;
 
 /**
  * Cotations de voyages (excursions, circuits, Oumrah…). Le calcul du prix est fait
@@ -284,8 +285,7 @@ class CotationController extends Controller
             'photoPath' => $cotation->photoFilePath(),
         ])->setPaper('a4');
 
-        $name = $cotation->reference ?: $cotation->id;
-        return $pdf->stream("proposition-{$name}.pdf", ['Attachment' => false]);
+        return $pdf->stream(NomDocument::proposition($cotation));
     }
 
     /**

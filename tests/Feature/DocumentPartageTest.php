@@ -53,7 +53,7 @@ class DocumentPartageTest extends TestCase
         $this->assertSame(30, $l['jours']);
         $avec = $this->postJson('/api/documents/liens', ['pieces' => [['type' => 'recu', 'id' => $p->id], ['type' => 'facture', 'id' => $f->id]], 'fichiers' => true])
             ->assertOk()->json('liens');
-        $this->assertSame("recu-paiement-{$p->id}.pdf", $avec[0]['nom']);
+        $this->assertSame('Reçu ' . str_pad((string) $p->id, 5, '0', STR_PAD_LEFT) . ' - Moussa Diop.pdf', $avec[0]['nom']);
         $this->assertStringStartsWith('%PDF', base64_decode($avec[0]['pdf']));
         $this->assertStringStartsWith('%PDF', base64_decode($avec[1]['pdf']));
 
