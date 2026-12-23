@@ -627,31 +627,46 @@ class SuperAdminController extends Controller
             audience: $audience,
         );
 
-        $emailed = 0;
-        $echecs = 0;
-        if ($sendEmail) {
-            foreach ($this->destinatairesEmail()->pluck('email')->filter()->unique()->values() as $email) {
-                try {
-                    Mail::to($email)->send(new \App\Mail\PlatformAnnouncementMail(
-                        $data['title'],
-                        $data['body'],
-                        $url,
-                        $data['cta_label'] ?? null,
-                    ));
-                    $emailed++;
-                } catch (\Throwable $e) {
-                    $echecs++;
-                    Log::warning('PlatformAnnouncementMail failed', ['email' => $email, 'error' => $e->getMessage()]);
+        $adresses = $sendEmail ? $this->destinatairesEmail()->pluck('email')->filter()->unique()->values() : collect();
+
+        // Les e-mails partent une fois la réponse donnée : le super-admin n'attend pas l'envoi,
+        // adresse par adresse, à toutes les agences. Le bilan arrive ensuite en notification.
+        if ($adresses->isNotEmpty()) {
+            $titre = $data['title'];
+            $corps = $data['body'];
+            $bouton = $data['cta_label'] ?? null;
+            defer(function () use ($adresses, $titre, $corps, $url, $bouton) {
+                @set_time_limit(600);
+                $envoyes = 0;
+                $echecs = 0;
+                foreach ($adresses as $email) {
+                    try {
+                        Mail::to($email)->send(new \App\Mail\PlatformAnnouncementMail($titre, $corps, $url, $bouton));
+                        $envoyes++;
+                    } catch (\Throwable $e) {
+                        $echecs++;
+                        Log::warning('PlatformAnnouncementMail failed', ['email' => $email, 'error' => $e->getMessage()]);
+                    }
                 }
-            }
+                NotificationService::notifySuperAdmins(
+                    type:  'annonce_envoyee',
+                    title: "Annonce « {$titre} » : " . NotificationService::pluriel($envoyes, 'e-mail') . ' envoyé' . ($envoyes > 1 ? 's' : '')
+                        . ($echecs ? ', ' . $echecs . ' en échec' : ''),
+                    body:  $echecs
+                        ? "Chaque adresse en échec est notée avec la raison donnée par le service d'envoi dans le journal du serveur (« PlatformAnnouncementMail failed »)."
+                        : null,
+                    url:   '/super-admin/announcements',
+                );
+            });
         }
 
         return response()->json([
             'message'  => "Annonce diffusée à {$notified} utilisateur(s)"
-                . ($sendEmail ? ", {$emailed} email(s) envoyé(s)" . ($echecs ? ", {$echecs} en échec" : '') . '.' : '.'),
+                . ($adresses->isNotEmpty()
+                    ? ". E-mails en cours d'envoi à {$adresses->count()} adresse(s) : le bilan arrivera dans vos notifications."
+                    : '.'),
             'notified' => $notified,
-            'emailed'  => $emailed,
-            'echecs'   => $echecs,
+            'emails_a_envoyer' => $adresses->count(),
         ]);
     }
 

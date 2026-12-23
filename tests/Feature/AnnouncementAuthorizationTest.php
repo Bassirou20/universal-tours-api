@@ -151,10 +151,10 @@ class AnnouncementAuthorizationTest extends TestCase
 
         $res = $this->postJson('/api/super-admin/announcements', $this->validPayload())
             ->assertStatus(200)
-            ->assertJsonStructure(['message', 'notified', 'emailed']);
+            ->assertJsonStructure(['message', 'notified', 'emails_a_envoyer']);
 
         $this->assertGreaterThan(0, $res->json('notified'), 'La diffusion doit créer des notifications');
-        $this->assertSame(0, $res->json('emailed'), "send_email=false ne doit envoyer aucun email");
+        $this->assertSame(0, $res->json('emails_a_envoyer'), "send_email=false ne doit envoyer aucun email");
         Mail::assertNothingSent();
 
         // SÉCURITÉ : aucune notification d'annonce ne doit avoir agency_id NULL
@@ -178,11 +178,23 @@ class AnnouncementAuthorizationTest extends TestCase
     {
         $this->auth($this->superAdmin);
 
-        $this->postJson('/api/super-admin/announcements', $this->validPayload([
+        $res = $this->postJson('/api/super-admin/announcements', $this->validPayload([
             'send_email' => true,
         ]))->assertStatus(200);
 
-        Mail::assertSent(PlatformAnnouncementMail::class);
+        // La réponse n'attend pas les e-mails : ils partent juste après, puis le bilan arrive
+        $prevus = $res->json('emails_a_envoyer');
+        $this->assertGreaterThan(0, $prevus);
+        $this->assertStringContainsString("en cours d'envoi", $res->json('message'));
+        Mail::assertSent(PlatformAnnouncementMail::class, $prevus);
+        $bilan = Notification::withoutGlobalScopes()
+            ->where('id', '>', $this->notifWatermark)
+            ->where('type', 'annonce_envoyee')
+            ->where('user_id', $this->superAdmin->id)
+            ->first();
+        $this->assertNotNull($bilan, 'Le super-admin reçoit le bilan des e-mails');
+        $this->assertStringContainsString("{$prevus} e-mail", $bilan->title);
+        $this->assertStringNotContainsString('échec', $bilan->title);
     }
 
     // ── Validation ───────────────────────────────────────────────────────────
