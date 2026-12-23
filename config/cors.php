@@ -29,7 +29,9 @@ return [
     // Le site lit le nom des PDF (« Facture FAC-… - client.pdf ») pour les enregistrer sous ce nom
     'exposed_headers' => ['Content-Disposition'],
 
-    'max_age' => 0,
+    // Le navigateur garde 2 heures (le maximum de Chrome) la permission d'appeler l'API.
+    // Avec 0, chaque appel du site partait deux fois (demande de permission, puis l'appel).
+    'max_age' => 7200,
 
     // Le cookie de connexion voyage entre le site et l'API (même domaine)
     'supports_credentials' => true,

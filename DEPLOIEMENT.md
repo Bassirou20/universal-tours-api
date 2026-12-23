@@ -136,8 +136,22 @@ de cette version remplie de données : `php artisan migrate --force` passe d'un 
 - **OPcache** activé dans le PHP du serveur (`opcache.enable=1`) : PHP garde le code compilé en
   mémoire au lieu de le relire à chaque requête. Avec les `config:cache`, `route:cache` et
   `view:cache` ci-dessus, c'est le réglage qui compte le plus.
-- **Compression** gzip (ou brotli) activée dans nginx ou Apache pour `application/json` : les
-  listes arrivent plus vite sur une connexion mobile.
+- **Compression** gzip activée dans nginx pour `application/json` : une liste de 30 Ko arrive en
+  3 Ko. Sur le serveur, `/etc/nginx/conf.d/compression.conf` :
+  ```nginx
+  gzip_vary on;
+  gzip_proxied any;
+  gzip_comp_level 5;
+  gzip_min_length 1024;
+  gzip_types application/json application/javascript text/css text/plain text/xml application/xml image/svg+xml;
+  ```
+- **HTTP/2** dans le bloc `server` de l'API : `listen 443 ssl http2;` (et `listen [::]:443 ssl http2;`
+  s'il existe). Le navigateur envoie tous les appels sur une seule connexion au lieu d'en ouvrir six.
+- **php-fpm** (`/etc/php/8.3/fpm/pool.d/www.conf`) : `pm.max_children = 30`,
+  `pm.start_servers = 4`, `pm.min_spare_servers = 2`, `pm.max_spare_servers = 8` (environ 50 Mo par
+  processus). Avec 5, les appels faisaient la queue dès que quelques agents travaillaient ensemble.
+- `config/cors.php` : `max_age` à 7200. Le navigateur garde 2 heures la permission d'appeler l'API
+  au lieu de la redemander avant chaque appel. Relancer `config:cache` après un changement.
 - `php artisan migrate --force` ajoute les index (agence, date) de la migration
   `2026_12_05_000002_index_vitesse` : les listes et le tableau de bord restent rapides quand les
   tables grossissent. Aucune donnée n'est modifiée.

@@ -78,6 +78,8 @@ class SecuriteTest extends TestCase
         config(['cors.allowed_origins' => ['https://app.exemple.test']]);
         $ok = $this->call('OPTIONS', '/api/login', [], [], [], ['HTTP_ORIGIN' => 'https://app.exemple.test', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST']);
         $this->assertSame('https://app.exemple.test', $ok->headers->get('Access-Control-Allow-Origin'));
+        // Permission gardée 2 heures par le navigateur : un appel ne part pas deux fois
+        $this->assertSame('7200', $ok->headers->get('Access-Control-Max-Age'));
         $non = $this->call('OPTIONS', '/api/login', [], [], [], ['HTTP_ORIGIN' => 'https://pirate.test', 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST']);
         // Le navigateur refuse : l'origine annoncée n'est pas celle du site appelant
         $this->assertNotSame('https://pirate.test', $non->headers->get('Access-Control-Allow-Origin'));
