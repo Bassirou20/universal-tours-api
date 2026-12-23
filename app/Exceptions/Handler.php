@@ -34,6 +34,8 @@ class Handler extends ExceptionHandler
         // d'exception : ils ne passent donc pas ici et restent inchangés.
         // En production, une erreur inattendue prévient la plateforme par e-mail
         $this->reportable(fn (Throwable $e) => \App\Support\AlerteErreur::signaler($e));
+        // Et Sentry, s'il est branché (SENTRY_LARAVEL_DSN) : données des clients masquées avant l'envoi
+        $this->reportable(fn (Throwable $e) => \Sentry\Laravel\Integration::captureUnhandledException($e));
 
         $this->renderable(function (Throwable $e, Request $request) {
             if ($request->is('api/*') || $request->expectsJson()) {

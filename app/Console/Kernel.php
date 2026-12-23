@@ -55,7 +55,9 @@ class Kernel extends ConsoleKernel
         // Base et pièces des clients chaque nuit, gardées 14 jours (et copiées ailleurs si SAUVEGARDE_DISQUE)
         $schedule->command('sauvegarde:base')
             ->dailyAt('02:00')
-            ->withoutOverlapping();
+            ->withoutOverlapping()
+            // Sentry prévient si la sauvegarde échoue ou ne passe pas (rien sans SENTRY_LARAVEL_DSN)
+            ->sentryMonitor('sauvegarde-de-nuit', checkInMargin: 30, maxRuntime: 60);
 
         // Les dernières copies sont rapportées et relues en entier chaque dimanche
         $schedule->command('sauvegarde:verifier')

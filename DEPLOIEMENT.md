@@ -288,6 +288,23 @@ Serveur perdu : installer l'API sur un nouveau serveur, remettre dans le `.env` 
 - Une erreur inattendue envoie un e-mail à `PLATFORM_ALERT_EMAIL` (une fois par erreur toutes
   les 30 minutes). Le détail est dans `storage/logs`.
 
+### Alertes Sentry (région UE)
+
+Compte Sentry créé dans la région **European Union (EU)** (définitif), deux projets : « Laravel »
+pour l'API, « React » pour le site. Sans DSN, rien ne part.
+
+- **API** : `sudo bash outils/configurer-sentry.sh` (le DSN se colle, invisible ; une erreur d'essai
+  part, sinon les réglages d'avant sont remis). La sauvegarde de nuit est suivie sous le nom
+  `sauvegarde-de-nuit` (alerte si elle échoue ou ne passe pas).
+- **Site** : variable Vercel `VITE_SENTRY_DSN` (DSN du projet React), puis redéployer. Pour des
+  alertes lisibles (facultatif) : `SENTRY_ORG`, `SENTRY_PROJECT` et `SENTRY_AUTH_TOKEN` (secret)
+  dans Vercel ; les cartes du code partent chez Sentry et sont effacées du site.
+- **Disponibilité** : dans Sentry, Alerts > Uptime Monitor sur `https://api.hironda.com/api/sante`
+  (répond 503 si la base est tombée).
+- Rien des clients ne part : ni corps des requêtes, ni cookies, ni en-têtes de connexion, ni valeurs
+  SQL ; e-mails, numéros et jetons masqués (`config/sentry.php`, `App\Support\SentryFiltre`,
+  `src/lib/sentry.ts` du site). La CSP du site autorise `https://*.ingest.de.sentry.io`.
+
 ## Démo vidéo
 
 Le site propose « Demander une démo » : l'API envoie un lien personnel par e-mail (30 jours) et sert
