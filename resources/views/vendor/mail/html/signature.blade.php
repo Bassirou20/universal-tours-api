@@ -20,7 +20,7 @@ Tél. @foreach($telephones as $t)<a href="{{ $lienTel($t) }}">{{ $t }}</a>@if(! 
 @if($whatsapp !== '')
 WhatsApp <a href="https://wa.me/{{ preg_replace('/\D/', '', $whatsapp) }}">{{ $whatsapp }}</a><br>
 @endif
-<a href="{{ $site }}">{{ str_replace(['https://', 'http://'], '', $site) }}</a>@if($contact) · <a href="mailto:{{ $contact }}">{{ $contact }}</a>@endif
+<a href="{{ $site }}">{{ str_replace(['https://', 'http://'], '', $site) }}</a>@if($contact)<br><a href="mailto:{{ $contact }}">{{ $contact }}</a>@endif
 </td>
 </tr>
 </table>

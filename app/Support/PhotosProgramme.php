@@ -27,8 +27,7 @@ class PhotosProgramme
     /** Enregistre l'image reçue (grande et vignette) ; renvoie son nom, ou null si elle ne se lit pas. */
     public static function enregistrer(int $agencyId, UploadedFile $fichier): ?string
     {
-        $donnees = @file_get_contents($fichier->getRealPath());
-        $img = $donnees !== false ? @imagecreatefromstring($donnees) : false;
+        $img = ImageSure::ouvrir($fichier->getRealPath());
         if (! $img) {
             return null;
         }

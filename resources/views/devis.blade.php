@@ -54,7 +54,6 @@ body { font-family: DejaVu Sans, sans-serif; font-size:10px; color:#1a1a2e; back
 .section-title {
     font-size:9px; font-weight:bold; color:#0f3460;
     background:#f0f4fa; padding:5px 8px;
-    border-left:3px solid #0f3460;
     margin-bottom:5px; margin-top:10px;
     text-transform:uppercase; letter-spacing:.4px;
 }

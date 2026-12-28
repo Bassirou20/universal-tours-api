@@ -1,7 +1,7 @@
 <x-mail::message>
 # Bonjour{{ $membre->prenom ? ' ' . $membre->prenom : '' }},
 
-Des dates approchent{{ $agence ? " chez **{$agence}**" : '' }}. Voici ce qu'il faut préparer.
+{{ $intro }}
 
 @foreach($sortes as $s)
 **{{ ucfirst($s['titre']) }}**
@@ -10,15 +10,15 @@ Des dates approchent{{ $agence ? " chez **{$agence}**" : '' }}. Voici ce qu'il f
 - **{{ $l['nom'] }}**{{ $l['quoi'] ? ' : ' . $l['quoi'] : '' }}
 @endforeach
 @if($s['dePlus'] > 0)
-- Et {{ $s['dePlus'] }} de plus sur la page Rappels.
+- Et {{ $s['dePlus'] }} de plus dans l'application.
 @endif
 
 @endforeach
 <x-mail::button :url="$url">
-Ouvrir les rappels
+{{ $bouton }}
 </x-mail::button>
 
-Vous recevez cet e-mail quand un nouveau dossier entre dans vos rappels.
+{{ $pied }}
 
 <x-mail::signature />
 </x-mail::message>

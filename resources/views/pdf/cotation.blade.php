@@ -62,7 +62,7 @@
     .prix .qui { color: #6b7280; font-size: 9px; }
     .prix .montant { text-align: right; font-size: 17px; font-weight: bold; white-space: nowrap; }
     .prix .eur { text-align: right; color: #6b7280; font-size: 9px; }
-    .note { margin-top: 14px; font-size: 9px; color: #555; background: #f8fafc; border-left: 3px solid #cbd5e1; padding: 7px 9px; }
+    .note { margin-top: 14px; font-size: 9px; color: #555; background: #f8fafc; padding: 7px 9px; }
     .sig { width: 100%; border-collapse: collapse; margin-top: 22px; }
     .sig td { border: none; padding: 0; }
     /* « La Direction » et, centré juste dessous, le cachet de l'agence */
@@ -99,7 +99,7 @@
 
 <div class="kicker" style="color: {{ $color }};">Proposition de voyage</div>
 <h1>{{ $cotation->titre }}</h1>
-<div class="sous">{{ implode(' · ', array_filter([$cotation->destination, $duree, $voyageurs])) }}</div>
+<div class="sous">{{ implode(', ', array_filter([$cotation->destination, $duree, $voyageurs])) }}</div>
 <div class="meta">
     {{ $cotation->reference ? 'N° ' . $cotation->reference . ', émise le ' : 'Émise le ' }}{{ now()->format('d/m/Y') }}
 </div>

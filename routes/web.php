@@ -13,6 +13,5 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::get('/', function () {
-    return view('welcome');
-});
+// L'API n'a pas de page : on renvoie vers le site, sans dire quels outils la font tourner
+Route::get('/', fn () => redirect()->away((string) config('app.frontend_url')))->withoutMiddleware('web');

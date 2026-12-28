@@ -15,7 +15,7 @@ Suivre mon dossier
 
 Ce lien est personnel : il ouvre votre dossier sans mot de passe. Ne le transférez pas.
 
-Une question ? Répondez simplement à cet e-mail, votre agence vous lira.
+Une question ? Répondez à cet e-mail, votre agence vous lira.
 
 <x-mail::signature-agence :agence="$expediteur" />
 

@@ -19,15 +19,13 @@ class UserController extends Controller
 {
     public function index(Request $request)
     {
-        $perPage = (int) $request->get('per_page', 20);
+        $perPage = min(200, max(1, (int) $request->get('per_page', 20)));
 
-        // ── Multi-tenancy : limiter à l'agence courante (sauf super_admin) ───
+        // ── Multi-tenancy : limiter à l'agence courante, même pour le support entré dedans ───
         // Le modèle User n'a pas le trait BelongsToAgency pour pouvoir authentifier
         // sans contexte tenant. On scope donc manuellement ici.
         $q = User::query()->orderByDesc('id');
-        if (! is_super_admin()) {
-            $q->where('agency_id', tenant_id());
-        }
+        $q->where('agency_id', tenant_id() ?? 0);
 
         // Rôle : accepte un seul role OU un tableau roles[]
         if ($request->filled('role')) {
@@ -83,9 +81,7 @@ class UserController extends Controller
     public function export(Request $request)
     {
         $q = User::query()->orderByDesc('id');
-        if (! is_super_admin()) {
-            $q->where('agency_id', tenant_id());
-        }
+        $q->where('agency_id', tenant_id() ?? 0);
 
         if ($request->filled('role')) {
             $q->where('role', $request->get('role'));
@@ -178,10 +174,7 @@ class UserController extends Controller
         }
 
         // ── Multi-tenancy : un admin ne peut bulk-modifier que les users de son agence
-        $baseQuery = User::query();
-        if (! is_super_admin()) {
-            $baseQuery->where('agency_id', tenant_id());
-        }
+        $baseQuery = User::query()->where('agency_id', tenant_id() ?? 0);
 
         if ($action === 'activate') {
             if ($refus = $this->placeDisponible((clone $baseQuery)->whereIn('id', $ids)->where('actif', 0)->count())) {
@@ -321,13 +314,12 @@ class UserController extends Controller
     }
 
     /**
-     * Vérifie qu'un user cible appartient à l'agence courante (sauf super_admin).
+     * Vérifie qu'un user cible appartient à l'agence courante, même quand c'est le support qui est entré.
      * Renvoie 404 sinon (sécurité multi-tenancy).
      */
     private function assertSameAgency(User $target): void
     {
-        if (is_super_admin()) return;
-        if ($target->agency_id !== tenant_id()) {
+        if (tenant_id() === null || (int) $target->agency_id !== tenant_id()) {
             abort(404);
         }
     }
@@ -494,10 +486,8 @@ class UserController extends Controller
     public function stats(User $user)
     {
         // ── Sécurité multi-tenancy : empêcher un admin d'agence A de consulter
-        //    les stats d'un user d'une agence B (sauf super_admin) ─────────────
-        if (! is_super_admin() && $user->agency_id !== tenant_id()) {
-            abort(404);
-        }
+        //    les stats d'un user d'une agence B ────────────────────────────────
+        $this->assertSameAgency($user);
 
         // ── On utilise désormais ActivityLog (Eloquent) au lieu de DB::table
         //    pour bénéficier du Global Scope multi-tenancy → pas de fuite cross-agence.

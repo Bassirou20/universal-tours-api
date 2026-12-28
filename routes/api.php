@@ -185,6 +185,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
     Route::get('clients/{client}/reservations', [ClientController::class, 'reservations']);
     Route::get('clients/{client}/resume', [ClientController::class, 'resume']);
     // Envoyer un message (modèle ou texte libre) par e-mail au client, au nom de l'agence
+    Route::get('clients/{client}/signataire', [\App\Http\Controllers\API\EmailClientController::class, 'signataire']);
     Route::post('clients/{client}/email', [\App\Http\Controllers\API\EmailClientController::class, 'envoyer'])->middleware('throttle:30,1');
     // Documents qui accompagnent un message WhatsApp : lien public et PDF à joindre
     Route::post('documents/liens', [\App\Http\Controllers\API\DocumentPartageController::class, 'liens'])->middleware('throttle:30,1');
@@ -192,6 +193,9 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
     // Tâches de l'équipe : tous les membres
     Route::apiResource('taches', \App\Http\Controllers\API\TacheController::class)->except(['show'])->parameters(['taches' => 'tache']);
     Route::post('taches/{tache}/faite', [\App\Http\Controllers\API\TacheController::class, 'faite']);
+    Route::post('taches/{tache}/fichiers', [\App\Http\Controllers\API\TacheFichierController::class, 'store'])->middleware('throttle:30,1');
+    Route::get('taches/{tache}/fichiers/{fichier}', [\App\Http\Controllers\API\TacheFichierController::class, 'show']);
+    Route::delete('taches/{tache}/fichiers/{fichier}', [\App\Http\Controllers\API\TacheFichierController::class, 'destroy']);
 
     // Produits
     Route::get('produits/export', [ProduitController::class, 'export'])->middleware('journal:hôtels et véhicules');

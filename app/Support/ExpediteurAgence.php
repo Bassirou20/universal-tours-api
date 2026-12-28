@@ -29,6 +29,22 @@ class ExpediteurAgence
         ];
     }
 
+    /**
+     * Le membre au nom duquel part un e-mail au client : celui qui suit le dossier, sinon celui
+     * qui l'écrit. Null quand ce n'est personne de l'agence (support Hironda).
+     */
+    public static function signataire(Agency $agence, ?User $auteur, ?string $type = null, ?int $ficheId = null): ?User
+    {
+        return SuiviPar::membre((int) $agence->id, $type, $ficheId)
+            ?? ($auteur && (int) $auteur->agency_id === (int) $agence->id ? $auteur : null);
+    }
+
+    /** L'adresse d'un membre où un client peut répondre : seulement si elle est confirmée. */
+    public static function adresseDe(?User $membre): ?string
+    {
+        return $membre?->email && $membre->email_verified_at ? $membre->email : null;
+    }
+
     /** L'adresse où le client répond : jamais celle de Hironda. */
     public static function reponses(Agency $agence): ?string
     {

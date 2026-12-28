@@ -27,6 +27,16 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class SetTenantContext
 {
+    /**
+     * Ce qu'un super-admin peut ouvrir sans être entré dans une agence : la plateforme et son
+     * propre compte. Tout le reste (clients, réservations, factures…) appartient à une agence.
+     */
+    private const SANS_AGENCE = [
+        'api/super-admin/*', 'api/me', 'api/me/*', 'api/logout', 'api/profile', 'api/password/change',
+        'api/email/resend-verification', 'api/double-verification', 'api/double-verification/*',
+        'api/notifications', 'api/notifications/*', 'api/activity-logs',
+    ];
+
     public function handle(Request $request, Closure $next): Response
     {
         /** @var User|null $user */
@@ -81,7 +91,14 @@ class SetTenantContext
         $requestedAgencyId = $request->header('X-Agency-Id');
 
         if (! $requestedAgencyId) {
-            // Vue cross-agences (super_admin dashboard)
+            // Sans agence choisie, aucun filtre d'agence ne s'applique : on n'ouvre donc que la plateforme.
+            // Sinon ce compte lirait et modifierait les données de toutes les agences sans leur accord.
+            if (! $request->is(...self::SANS_AGENCE)) {
+                return response()->json([
+                    'message' => "Choisissez d'abord une agence : ses données ne s'ouvrent qu'avec l'accord de son propriétaire. Demandez-lui l'accès depuis la liste des agences.",
+                    'code'    => 'agence_requise',
+                ], 403);
+            }
             Tenant::set(null, true);
             return $next($request);
         }

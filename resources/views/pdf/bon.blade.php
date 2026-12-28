@@ -42,7 +42,7 @@
     .service td { padding: 3px 0; }
     .service .k { width: 74px; color: #6b7280; }
     .conf { margin-top: 10px; padding: 8px 11px; background: #f3f6fb; border-radius: 5px; font-size: 12px; }
-    .note { margin-top: 14px; font-size: 9px; color: #555; background: #f8fafc; border-left: 3px solid #cbd5e1; padding: 7px 9px; }
+    .note { margin-top: 14px; font-size: 9px; color: #555; background: #f8fafc; padding: 7px 9px; }
     .sig { margin-top: 18px; text-align: right; }
     .footer { position: fixed; bottom: -42px; left: 0; right: 0; font-size: 8.5px; color: #fff; padding: 7px 10px; }
 </style>

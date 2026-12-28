@@ -82,7 +82,7 @@ class DoubleVerificationController extends Controller
     /** Téléphone perdu et plus de codes : un responsable retire la protection d'un membre de son équipe. */
     public function retirerMembre(Request $request, User $user)
     {
-        abort_unless(is_super_admin() || $user->agency_id === tenant_id(), 404);
+        abort_unless(tenant_id() !== null && (int) $user->agency_id === tenant_id(), 404);
         abort_if($user->id === $request->user()->id, 422, 'Utilisez votre profil pour votre propre compte.');
         abort_if($user->role === User::ROLE_OWNER && ! is_super_admin(), 403, 'Seul le support peut retirer la double vérification du propriétaire.');
         if (DoubleVerification::active($user)) {

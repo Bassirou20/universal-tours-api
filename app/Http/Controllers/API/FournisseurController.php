@@ -25,7 +25,7 @@ class FournisseurController extends Controller
      */
     public function index(Request $request)
     {
-        $page = $this->requete($request)->paginate((int) $request->get('per_page', 10));
+        $page = $this->requete($request)->paginate(min(200, max(1, (int) $request->get('per_page', 10))));
 
         // Transform in-place : conserve la forme paginator native, masque les
         // colonnes internes (le modèle est en guarded=['id'] → tout sérialisait).

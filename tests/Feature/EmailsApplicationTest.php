@@ -81,7 +81,8 @@ class EmailsApplicationTest extends TestCase
 
         Mail::assertSent(MessageClientMail::class, function (MessageClientMail $m) use ($f) {
             $this->assertTrue($m->hasTo('moussa@client.test'));
-            $this->assertTrue($m->hasFrom(config('mail.from.address'), $this->agence->name));
+            $this->assertTrue($m->hasFrom(config('mail.from.address'), "Fatou Sarr, {$this->agence->name}")); // celui qui l'écrit, faute de vente suivie
+            $this->assertTrue($m->hasReplyTo($this->owner->email));
             $this->assertTrue($m->hasReplyTo('contact@teranga.test'));
             $this->assertTrue($m->hasSubject('Votre facture'));
             $this->assertCount(1, $m->pieces);

@@ -422,8 +422,7 @@ class CotationController extends Controller
     /** JPEG de 1600 px de large au plus : le PDF reste léger. */
     private function photoReduite(string $source): ?string
     {
-        $donnees = @file_get_contents($source);
-        $img = $donnees !== false ? @imagecreatefromstring($donnees) : false;
+        $img = \App\Support\ImageSure::ouvrir($source);
         if (! $img) {
             return null;
         }

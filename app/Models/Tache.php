@@ -7,11 +7,14 @@ use App\Traits\GardeLeCreateur;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * Une chose à faire : écrite par un membre, ou créée automatiquement (voir App\Services\TachesAuto).
- * Sans personne désignée, elle est à toute l'équipe.
+ * Confiée à une ou plusieurs personnes (`assignes`) ; sans personne, elle est à toute l'équipe.
+ * `assigne_a` garde la première : la changer seule remplace toutes les autres.
  */
 class Tache extends Model
 {
@@ -32,6 +35,16 @@ class Tache extends Model
     protected $fillable = ['agency_id', 'titre', 'note', 'echeance', 'heure', 'assigne_a', 'client_id', 'sujet_type', 'sujet_id'];
 
     protected $casts = ['echeance' => 'date:Y-m-d', 'fait_le' => 'datetime', 'rappel_heure_le' => 'datetime', 'assigne_a' => 'integer', 'client_id' => 'integer', 'sujet_id' => 'integer'];
+
+    protected static function booted(): void
+    {
+        static::saved(function (self $t) {
+            if ($t->wasRecentlyCreated || $t->wasChanged('assigne_a')) {
+                $t->assignes()->sync(array_filter([$t->assigne_a]));
+                $t->unsetRelation('assignes');
+            }
+        });
+    }
 
     /** « 14:30 », ou null sans heure. */
     public function heureCourte(): ?string
@@ -61,6 +74,24 @@ class Tache extends Model
         return $this->belongsTo(User::class, 'assigne_a');
     }
 
+    /** Les personnes à qui elle est confiée, dans l'ordre où elles ont été choisies. */
+    public function assignes(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'tache_membres', 'tache_id', 'user_id')->orderBy('tache_membres.id');
+    }
+
+    /** À lui de la faire : elle lui est confiée, ou elle est à toute l'équipe. */
+    public function estPour(int $userId): bool
+    {
+        return $this->assignes->isEmpty() || $this->assignes->contains('id', $userId);
+    }
+
+    /** Il l'a confiée à d'autres sans la garder pour lui : il est rappelé avec eux. */
+    public function confieePar(int $userId): bool
+    {
+        return (int) $this->created_by === $userId && ! $this->estPour($userId);
+    }
+
     public function auteurFait(): BelongsTo
     {
         return $this->belongsTo(User::class, 'fait_par');
@@ -71,6 +102,11 @@ class Tache extends Model
         return $this->belongsTo(Client::class);
     }
 
+    public function fichiers(): HasMany
+    {
+        return $this->hasMany(TacheFichier::class)->orderBy('id');
+    }
+
     public function scopeAFaire(Builder $q): Builder
     {
         return $q->whereNull($this->qualifyColumn('fait_le'));
@@ -79,6 +115,6 @@ class Tache extends Model
     /** Les tâches d'un membre : les siennes et celles de toute l'équipe. */
     public function scopeDe(Builder $q, int $userId): Builder
     {
-        return $q->where(fn ($w) => $w->where('assigne_a', $userId)->orWhereNull('assigne_a'));
+        return $q->where(fn ($w) => $w->whereHas('assignes', fn ($m) => $m->whereKey($userId))->orWhereDoesntHave('assignes'));
     }
 }

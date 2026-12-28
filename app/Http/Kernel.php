@@ -16,7 +16,8 @@ class Kernel extends HttpKernel
     protected $middleware = [
         // Le travail « après la réponse » (e-mails de bienvenue, alertes) part une fois la page servie
         \Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks::class,
-        // \App\Http\Middleware\TrustHosts::class,
+        // Une adresse inventée dans l'en-tête Host se retrouverait dans les liens envoyés aux clients
+        \App\Http\Middleware\TrustHosts::class,
         \App\Http\Middleware\TrustProxies::class,
         \App\Http\Middleware\EntetesSecurite::class,
         \Illuminate\Http\Middleware\HandleCors::class,

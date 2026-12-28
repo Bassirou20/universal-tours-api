@@ -183,7 +183,8 @@ class AgencyController extends Controller
         }
 
         // Nom unique : agency-{id}-{timestamp}.{ext}
-        $ext = $request->file('logo')->getClientOriginalExtension();
+        // Extension tirée du contenu réel, jamais du nom choisi par l'utilisateur (une « image.html » serait une page piégée)
+        $ext = $request->file('logo')->extension();
         $filename = sprintf('agency-%d-%s.%s', $agency->id, now()->timestamp, $ext);
 
         $path = $request->file('logo')->storeAs('agency-logos', $filename, 'public');

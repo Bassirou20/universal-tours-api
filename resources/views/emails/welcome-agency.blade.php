@@ -29,7 +29,7 @@ Confirmer mon adresse
 **Adresse de l'application :** [{{ str_replace(['http://', 'https://'], '', $dashboardUrl) }}]({{ $dashboardUrl }})
 </x-mail::panel>
 
-Une question, un doute ? Répondez simplement à cet e-mail ou appelez-nous : nous vous aidons à démarrer.
+Une question, un doute ? Répondez à cet e-mail ou appelez-nous : nous vous aidons à démarrer.
 
 <x-mail::signature />
 

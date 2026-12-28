@@ -496,12 +496,20 @@ class VoyageTest extends TestCase
         $alertes = fn () => Notification::withoutGlobalScopes()->where('user_id', $this->owner->id)->where('type', 'inscription_sans_acompte')->get();
 
         app('auth')->forgetGuards();
+        \Illuminate\Support\Facades\Mail::fake();
         $scan();
         $this->assertCount(0, $alertes());
         $this->travel(25)->hours();
+        // Faite par l'agent : l'e-mail lui arrive, et au propriétaire, une seule fois
+        Inscription::withoutGlobalScopes()->find($i['id'])->forceFill(['created_by' => $this->agent->id])->saveQuietly();
         $scan();
         $scan();
         $this->assertCount(1, $alertes());
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\RappelsMail::class, 2);
+        foreach ([$this->owner, $this->agent] as $u) {
+            \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\RappelsMail::class, fn ($m) => $m->hasTo($u->email)
+                && $m->envelope()->subject === 'Aucun acompte reçu : Fatou Sarr' && str_contains($m->render(), "/inscriptions/{$i['id']}"));
+        }
         $this->assertSame($i['id'], $alertes()[0]->data['inscription_id']);
         $this->assertSame('inscrit', Inscription::withoutGlobalScopes()->find($i['id'])->statut, 'La place n\'est jamais libérée toute seule.');
         $this->assertNotSame($i['id'], $paye['id']);

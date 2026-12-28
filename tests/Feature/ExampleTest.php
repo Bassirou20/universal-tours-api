@@ -14,6 +14,7 @@ class ExampleTest extends TestCase
     {
         $response = $this->get('/');
 
-        $response->assertStatus(200);
+        // L'API n'a pas de page d'accueil : elle renvoie vers le site
+        $response->assertRedirect((string) config('app.frontend_url'));
     }
 }

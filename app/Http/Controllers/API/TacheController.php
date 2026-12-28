@@ -23,6 +23,8 @@ class TacheController extends Controller
 {
     private const LIMITE = 300;
 
+    public const PERSONNES_MAX = 20;
+
     /**
      * GET /taches?vue=a_faire|faites&qui=moi|equipe|{id}&search=&sujet_type=&sujet_id=&limite=
      * « moi » : mes tâches et celles de toute l'équipe (sans personne désignée).
@@ -56,22 +58,22 @@ class TacheController extends Controller
         $t = new Tache($data);
         $this->rappelHeure($t);
         $t->save();
-        $this->prevenir($t);
+        $this->confier($t, $this->personnes($request));
+        $this->prevenir($t, $t->assignes()->pluck('users.id')->all());
 
         return response()->json($this->presenter(collect([$t]))[0], Response::HTTP_CREATED);
     }
 
     public function update(Request $request, Tache $tache)
     {
+        $avant = $tache->assignes()->pluck('users.id')->all();
         $tache->fill($this->valider($request, false, $tache));
-        $nouveau = $tache->isDirty('assigne_a');
         if ($tache->isDirty(['echeance', 'heure'])) {
             $this->rappelHeure($tache);
         }
         $tache->save();
-        if ($nouveau) {
-            $this->prevenir($tache);
-        }
+        $this->confier($tache, $this->personnes($request));
+        $this->prevenir($tache, array_values(array_diff($tache->assignes()->pluck('users.id')->all(), $avant)));
 
         return response()->json($this->presenter(collect([$tache]))[0]);
     }
@@ -102,7 +104,7 @@ class TacheController extends Controller
 
         return Tache::query()
             ->when($qui === 'moi', fn ($q) => $q->de((int) $request->user()->id))
-            ->when(ctype_digit($qui), fn ($q) => $q->where('assigne_a', (int) $qui))
+            ->when(ctype_digit($qui), fn ($q) => $q->whereHas('assignes', fn ($m) => $m->whereKey((int) $qui)))
             ->when($request->filled('sujet_type') && $request->filled('sujet_id'), fn ($q) => $q->where('sujet_type', $request->get('sujet_type'))->where('sujet_id', (int) $request->get('sujet_id')))
             ->when($request->filled('client_id'), fn ($q) => $q->where('client_id', (int) $request->get('client_id')))
             ->when(trim((string) $request->get('search')) !== '', function ($q) use ($request) {
@@ -135,6 +137,9 @@ class TacheController extends Controller
             'note'       => ['sometimes', 'nullable', 'string', 'max:2000'],
             'echeance'   => ['sometimes', 'nullable', 'date'],
             'heure'      => ['sometimes', 'nullable', 'date_format:H:i'],
+            // Une ou plusieurs personnes ; liste vide : toute l'équipe (assigne_a : une seule, ancien écran)
+            'assignes'   => ['sometimes', 'array', 'max:' . self::PERSONNES_MAX],
+            'assignes.*' => ['integer', 'distinct', existsInTenant('users')],
             'assigne_a'  => ['sometimes', 'nullable', 'integer', existsInTenant('users')],
             'client_id'  => ['sometimes', 'nullable', 'integer', existsInTenant('clients')],
             'sujet_type' => ['sometimes', 'nullable', Rule::in(array_keys(Tache::SUJETS))],
@@ -143,10 +148,16 @@ class TacheController extends Controller
             'titre.required' => 'Écrivez ce qu\'il faut faire.',
             'titre.max'      => 'Le titre ne doit pas dépasser 190 caractères : mettez les détails dans la note.',
             'assigne_a.*'    => 'Choisissez un membre de votre agence.',
+            'assignes.max'   => 'Choisissez au plus ' . self::PERSONNES_MAX . " personnes, ou confiez la tâche à toute l'équipe.",
+            'assignes.*.*'   => 'Choisissez des membres de votre agence.',
             'heure.*'        => "Écrivez l'heure ainsi : 14:30.",
         ]);
         if (isset($data['titre'])) {
             $data['titre'] = trim($data['titre']);
+        }
+        if (isset($data['assignes'])) {
+            $data['assigne_a'] = $data['assignes'][0] ?? null;
+            unset($data['assignes']);
         }
         // Une heure sans jour n'a pas de sens ; sans jour, l'heure s'efface
         $jour = array_key_exists('echeance', $data) ? $data['echeance'] : $tache?->echeance;
@@ -180,26 +191,49 @@ class TacheController extends Controller
         $t->rappel_heure_le = $moment !== null && $moment->lte(now()) ? now() : null;
     }
 
-    /** Le membre désigné par quelqu'un d'autre est prévenu. */
-    private function prevenir(Tache $t): void
+    /** Les personnes choisies à l'écran, ou null quand la demande n'en parle pas. */
+    private function personnes(Request $request): ?array
     {
-        if (! $t->assigne_a || $t->assigne_a === auth()->id()) {
+        return $request->has('assignes') ? array_map('intval', (array) $request->input('assignes')) : null;
+    }
+
+    private function confier(Tache $t, ?array $ids): void
+    {
+        if ($ids !== null) {
+            $t->assignes()->sync($ids);
+        }
+        $t->unsetRelation('assignes');
+    }
+
+    /**
+     * Chaque personne à qui la tâche vient d'être confiée par quelqu'un d'autre est prévenue,
+     * dans l'appli et par e-mail.
+     *
+     * @param  array<int, int>  $ids
+     */
+    private function prevenir(Tache $t, array $ids): void
+    {
+        $auteur = auth()->user();
+        $membres = User::query()->where('agency_id', $t->agency_id)->where('actif', true)->whereKey($ids)->whereKeyNot($auteur?->id ?? 0)->get();
+        if ($membres->isEmpty()) {
             return;
         }
-        $auteur = auth()->user();
-        NotificationService::notifyUser($t->assigne_a, 'tache_assignee', "Une tâche pour vous : {$t->titre}",
-            NotificationService::phrases(
-                $t->echeance ? 'À faire pour le ' . $t->echeance->format('d/m/Y') . ($t->heure ? ' à ' . Tache::heureFr($t->heureCourte()) : '') : 'Sans date limite',
-                $auteur ? 'Confiée par ' . NotificationService::nom($auteur) : null,
-            ),
-            '/taches', ['tache_id' => $t->id]);
-
-        // Et par e-mail, après la réponse : la personne n'a pas toujours l'application ouverte
-        $membre = User::query()->where('agency_id', $t->agency_id)->where('actif', true)->find($t->assigne_a);
-        if ($membre) {
-            $nomAuteur = $auteur ? NotificationService::nom($auteur) : null;
-            defer(fn () => TacheMail::envoyer($membre, TacheMail::CONFIEE, [$t->fresh() ?? $t], $nomAuteur));
+        $texte = NotificationService::phrases(
+            $t->echeance ? 'À faire pour le ' . $t->echeance->format('d/m/Y') . ($t->heure ? ' à ' . Tache::heureFr($t->heureCourte()) : '') : 'Sans date limite',
+            $auteur ? 'Confiée par ' . NotificationService::nom($auteur) : null,
+        );
+        foreach ($membres as $membre) {
+            NotificationService::notifyUser($membre->id, 'tache_assignee', "Une tâche pour vous : {$t->titre}", $texte, '/taches', ['tache_id' => $t->id]);
         }
+
+        // Les e-mails après la réponse : la personne n'a pas toujours l'application ouverte
+        $nomAuteur = $auteur ? NotificationService::nom($auteur) : null;
+        defer(function () use ($t, $membres, $nomAuteur) {
+            $tache = $t->fresh() ?? $t;
+            foreach ($membres as $membre) {
+                TacheMail::envoyer($membre, TacheMail::CONFIEE, [$tache], $nomAuteur);
+            }
+        });
     }
 
     /** Tâches telles qu'affichées, avec ce qu'elles concernent (une requête par sorte de fiche). */
@@ -207,7 +241,8 @@ class TacheController extends Controller
     {
         $taches = \Illuminate\Database\Eloquent\Collection::make($taches->all());
         $taches->load(['client' => fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom', 'telephone', 'email'),
-            'assigne:id,prenom,nom,photo_path,actif', 'auteurFait:id,prenom,nom,photo_path', Tache::AVEC_CREATEUR]);
+            'assignes:id,prenom,nom,photo_path,actif', 'auteurFait:id,prenom,nom,photo_path', Tache::AVEC_CREATEUR,
+            'fichiers:id,tache_id,original_name,size,mime_type']);
 
         $fiches = [];
         foreach ($taches->whereNotNull('sujet_type')->groupBy('sujet_type') as $type => $groupe) {
@@ -225,8 +260,11 @@ class TacheController extends Controller
             return [
                 'id' => $t->id, 'titre' => $t->titre, 'note' => $t->note, 'echeance' => $t->echeance?->toDateString(), 'heure' => $t->heureCourte(),
                 'fait_le' => $t->fait_le?->toIso8601String(), 'fait_par' => $membre($t->auteurFait),
-                'assigne' => $membre($t->assigne), 'auto_type' => $t->auto_type, 'createur' => Createur::de($t),
+                'assignes' => $t->assignes->map($membre)->values()->all(),
+                'assigne' => $membre($t->assignes->first()), // la première : écran d'avant, pas encore rechargé
+                'auto_type' => $t->auto_type, 'createur' => Createur::de($t),
                 'client' => $t->client ? $t->client->only(['id', 'prenom', 'nom', 'telephone', 'email']) : null,
+                'fichiers' => $t->fichiers->map->presenter()->values()->all(),
                 'sujet' => $fiche ? ['type' => $t->sujet_type, 'id' => $fiche->id, 'url' => Tache::SUJETS[$t->sujet_type][1] . $fiche->id, 'libelle' => $this->libelle($t->sujet_type, $fiche)] : null,
                 // De quoi écrire la relance sans ouvrir la cotation
                 'cotation' => $fiche instanceof Cotation ? [

@@ -54,6 +54,12 @@ class ActivityLogController extends Controller
             });
         }
 
-        return $q->paginate(25);
+        $page = $q->paginate(25);
+        // Vue de la plateforme (toutes les agences) : le détail des modifications reste à l'agence
+        if (tenant_id() === null) {
+            $page->getCollection()->makeHidden('changes');
+        }
+
+        return $page;
     }
 }

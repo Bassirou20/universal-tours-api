@@ -35,7 +35,7 @@
     .box { border: 1px solid #e5e7eb; border-radius: 5px; padding: 9px 11px; }
     .label { font-size: 8px; text-transform: uppercase; letter-spacing: .7px; color: #6b7280; margin-bottom: 3px; }
     .muted { color: #6b7280; font-size: 9px; }
-    .rdv { background: #f3f6fb; border-left: 3px solid; padding: 9px 12px; margin: 12px 0 6px; page-break-inside: avoid; }
+    .rdv { background: #f3f6fb; padding: 9px 12px; margin: 12px 0 6px; page-break-inside: avoid; }
     .rdv strong { font-size: 11.5px; }
     .jours td { padding: 0 0 10px; }
     .jours tr { page-break-inside: avoid; }
@@ -82,7 +82,7 @@
 
 @foreach($etapes as $e)
     @if($e['rendez_vous'] || $e['contact'] || $plusieurs)
-    <div class="rdv" style="border-color: {{ $color }};">
+    <div class="rdv">
         @if($plusieurs)<div class="label">{{ $e['titre'] }}</div>@endif
         @if($e['debut'])<div><strong>Départ : {{ $jour($e['debut']) }}</strong></div>@endif
         @if($e['rendez_vous'])<div>Rendez-vous : {{ $e['rendez_vous'] }}</div>@endif
@@ -152,7 +152,7 @@
     @endif
 @endforeach
 
-<div class="rdv bloc" style="border-color: {{ $color }}; margin-top: 20px;">
+<div class="rdv bloc" style="margin-top: 20px;">
     <strong>Une question pendant le voyage ?</strong>
     <div>{{ implode(', ', array_filter([$nom, $agency?->phone, $agency?->email_contact])) }}</div>
 </div>

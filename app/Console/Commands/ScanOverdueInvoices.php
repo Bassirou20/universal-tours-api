@@ -2,14 +2,17 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\RappelsMail;
 use App\Models\Agency;
 use App\Models\Facture;
 use App\Models\Notification;
 use App\Services\NotificationService;
 use App\Support\FactureFilters;
+use App\Support\SuiviPar;
 use App\Support\Tenant;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Relance quotidienne : UNE notification par agence qui résume les factures
@@ -18,7 +21,9 @@ use Illuminate\Console\Command;
  *  - « non soldée » se calcule sur les paiements reçus (le statut d'une facture
  *    n'est pas fiable selon le parcours d'encaissement) ;
  *  - la notification du jour remplace celle de la veille si elle n'a pas été lue,
- *    pour ne pas remplir la cloche (avant : une notification par facture et par jour).
+ *    pour ne pas remplir la cloche (avant : une notification par facture et par jour) ;
+ *  - par e-mail aussi, mais seulement le jour où une nouvelle facture entre dans la liste :
+ *    toutes aux responsables et au comptable, à chaque autre membre celles de ses ventes.
  *
  * Multi-tenancy : boucle sur les agences actives, Tenant::set() avant chaque requête.
  */
@@ -58,6 +63,9 @@ class ScanOverdueInvoices extends Command
             ->first();
         $n = (int) ($stats->n ?? 0);
 
+        // Celles déjà annoncées, lues avant que la relance d'hier soit retirée
+        $avant = (array) (Notification::query()->where('type', 'invoice_overdue')->where('data->groupe', true)->latest('id')->first()?->data['cles'] ?? []);
+
         // La relance du jour remplace la précédente si elle n'a pas été lue ;
         // les anciennes relances « une par facture » sont classées comme lues.
         Notification::query()->where('type', 'invoice_overdue')->whereNull('read_at')
@@ -70,7 +78,8 @@ class ScanOverdueInvoices extends Command
             return 0;
         }
 
-        $reste = number_format((float) $stats->reste, 0, ',', ' ') . ' ' . ($agency->currency ?: 'XOF');
+        $cles = $this->aRelancer($cutoff)->orderBy('factures.id')->pluck('factures.id')->map(fn ($id) => (int) $id)->all();
+        $reste = self::argent((float) $stats->reste, $agency);
         $jours = $stats->plus_ancienne
             ? (int) Carbon::parse($stats->plus_ancienne)->startOfDay()->diffInDays(now()->startOfDay())
             : null;
@@ -85,11 +94,66 @@ class ScanOverdueInvoices extends Command
                 'Ouvrez la liste pour les relancer par WhatsApp',
             ),
             url:   '/factures?follow=1',
-            data:  ['groupe' => true, 'nombre' => $n, 'reste' => round((float) $stats->reste, 2), 'jours' => $days],
+            data:  ['groupe' => true, 'nombre' => $n, 'reste' => round((float) $stats->reste, 2), 'jours' => $days, 'cles' => $cles],
             agencyId: $agency->id,
         );
 
         $this->info("[{$agency->slug}] {$n} facture(s) à relancer, {$reste}.");
+
+        $nouvelles = array_values(array_diff($cles, $avant));
+        if ($nouvelles !== []) {
+            $this->ecrire($agency, $cutoff, $days, $nouvelles);
+        }
+
         return 1;
+    }
+
+    private function aRelancer(string $cutoff): Builder
+    {
+        return FactureFilters::dues(Facture::query())->whereRaw('date(coalesce(factures.date_facture, factures.created_at)) <= ?', [$cutoff]);
+    }
+
+    /** Un e-mail par personne concernée, seulement si une nouvelle facture la concerne. */
+    private function ecrire(Agency $agency, string $cutoff, int $days, array $nouvelles): void
+    {
+        $client = fn ($q) => $q->withTrashed()->select('id', 'nom', 'prenom');
+        $items = $this->aRelancer($cutoff)
+            ->select('factures.*')->selectRaw(FactureFilters::SQL_RESTE . ' as reste_calc')
+            ->with(['reservation.client' => $client, 'demandeVisa.client' => $client, 'inscription.client' => $client, 'dossier.client' => $client])
+            ->orderByRaw('coalesce(factures.date_facture, factures.created_at)')->orderBy('factures.id')->get()
+            ->map(fn (Facture $f) => [
+                'suivi_par' => SuiviPar::id($f),
+                'nouvelle' => in_array($f->id, $nouvelles, true),
+                'reste' => (float) $f->reste_calc,
+                'nom' => ($c = $f->clientPayeur()) ? NotificationService::nom($c) : "Facture {$f->numero}",
+                'quoi' => ($c ? "facture {$f->numero} " : '') . 'du ' . Carbon::parse($f->date_facture ?? $f->created_at)->format('d/m/Y')
+                    . ', reste ' . self::argent((float) $f->reste_calc, $agency),
+            ])->all();
+
+        foreach (SuiviPar::repartir($agency->id, $items, comptable: true) as [$membre, $siennes]) {
+            $neuves = array_values(array_filter($siennes, fn (array $i) => $i['nouvelle']));
+            if ($neuves === []) {
+                continue;
+            }
+            $anciennes = array_values(array_filter($siennes, fn (array $i) => ! $i['nouvelle']));
+            $n = count($siennes);
+            $titre = ($n === 1 ? '1 facture à relancer, ' : "{$n} factures à relancer, ") . self::argent(array_sum(array_column($siennes, 'reste')), $agency);
+            $s = fn (array $liste) => count($liste) > 1 ? 's' : '';
+            RappelsMail::envoyerListe($membre, $titre, array_values(array_filter([
+                RappelsMail::bloc(count($neuves) . ($anciennes ? " nouvelle{$s($neuves)}" : '') . " facture{$s($neuves)} à relancer", $neuves),
+                $anciennes ? RappelsMail::bloc(count($anciennes) . " facture{$s($anciennes)} toujours en attente", $anciennes) : null,
+            ])), $agency->name, [
+                'intro' => ($n === 1 ? "Cette facture n'est pas encore soldée" : 'Ces factures ne sont pas encore soldées') . " chez {$agency->name}"
+                    . ', plus de ' . NotificationService::pluriel($days, 'jour') . ' après ' . ($n === 1 ? 'sa' : 'leur') . ' date.',
+                'chemin' => '/factures?follow=1',
+                'bouton' => 'Voir les factures',
+                'pied' => "Vous recevez cet e-mail quand une nouvelle facture est à relancer. Vous pouvez écrire au client depuis l'application.",
+            ]);
+        }
+    }
+
+    private static function argent(float $montant, Agency $agency): string
+    {
+        return number_format($montant, 0, ',', ' ') . ' ' . ($agency->currency ?: 'XOF');
     }
 }

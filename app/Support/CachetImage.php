@@ -30,8 +30,7 @@ final class CachetImage
     {
         self::assezDeMemoire();
 
-        $donnees = @file_get_contents($chemin);
-        $img = $donnees !== false ? @imagecreatefromstring($donnees) : false;
+        $img = ImageSure::ouvrir($chemin, 'cachet');
         if (! $img) {
             throw new InvalidArgumentException("L'image n'a pas pu être lue. Essayez une photo en PNG ou JPG.");
         }
@@ -39,7 +38,7 @@ final class CachetImage
             imagepalettetotruecolor($img);
         }
 
-        $img = self::redresser($img, $chemin, $donnees);
+        $img = self::redresser($img, $chemin, (string) @file_get_contents($chemin, false, null, 0, 2));
         $img = self::reduire($img);
         self::retirerLePapier($img);
         $img = self::recadrer($img);

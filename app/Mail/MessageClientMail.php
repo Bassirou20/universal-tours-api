@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Models\Agency;
+use App\Models\User;
 use App\Support\TexteMessage;
 use Illuminate\Mail\Attachment;
 use Illuminate\Mail\Mailables\Content;
@@ -21,8 +22,9 @@ class MessageClientMail extends MailAgence
         public string $objet,
         public string $texte,
         public array $pieces = [],
+        ?User $membre = null,
     ) {
-        parent::__construct($agence);
+        parent::__construct($agence, $membre);
     }
 
     protected function sujet(): string

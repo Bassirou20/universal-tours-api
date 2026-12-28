@@ -42,7 +42,7 @@ class ReservationImportController extends Controller
             'Voyageur : vide = le client voyage lui-même.',
             'Type : Billet, Assurance ou Visa. Un visa devient une demande de visa ; les hôtels et voitures se saisissent dans l\'application.',
             'Prix d\'achat et Frais : restent internes, jamais montrés au client.',
-            'Déjà payé : simple indication. Rien n\'est encaissé automatiquement : après l\'import,',
+            'Déjà payé : une indication seulement. Rien n\'est encaissé automatiquement : après l\'import,',
             'ouvrez « Ventes sans facture » pour dire ce qui est réellement payé.',
             'Une vente déjà importée (même voyageur, même PNR ou même date) n\'est jamais recréée.',
         ]), null, 'A1');

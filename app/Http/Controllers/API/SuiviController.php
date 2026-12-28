@@ -77,10 +77,12 @@ class SuiviController extends Controller
         abort_unless($lien && $lien->utilisable(), 422, 'Aucun lien actif pour ce dossier.');
         $email = $d->client?->email;
         abort_unless((bool) $email, 422, "Ce client n'a pas d'adresse email.");
+        $agence = Agency::findOrFail($d->agency_id);
+        \App\Support\QuotaEmails::prendre($agence);
 
         try {
             Mail::to($email)->send(new LienSuiviMail(
-                Agency::findOrFail($d->agency_id), SuiviClient::nom($d->client), (string) $d->reference,
+                $agence, SuiviClient::nom($d->client), (string) $d->reference,
                 rtrim((string) config('app.frontend_url'), '/') . '/suivi/' . $lien->token(),
             ));
         } catch (\Throwable $e) {

@@ -13,7 +13,7 @@ Ce lien vous est réservé et reste ouvert {{ $jours }} jours.
 
 Envie d'essayer avec vos propres clients ? [Créez votre agence]({{ $essai }}) : {{ config('billing.trial_days') }} jours gratuits, sans carte bancaire.
 
-Une question ? Répondez simplement à cet e-mail ou appelez-nous.
+Une question ? Répondez à cet e-mail ou appelez-nous.
 
 <x-mail::signature />
 

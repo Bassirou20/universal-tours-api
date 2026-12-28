@@ -12,6 +12,7 @@ use App\Models\Reservation;
 use App\Models\VoyageDepart;
 use App\Observers\PaiementObserver;
 use App\Support\FactureFilters;
+use App\Support\SuiviPar;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -310,7 +311,7 @@ class Rappels
             ->sortBy('date')
             ->unique('client_id')
             ->take(self::LIMITE_RELANCE)
-            ->map(fn ($v) => self::item($v, ['cle' => "relance:{$v['client_id']}", 'client_url' => "/clients/{$v['client_id']}"]))
+            ->map(fn ($v) => self::item($v, ['cle' => "relance:{$v['client_id']}", 'client_url' => "/clients/{$v['client_id']}", 'suivi_par' => $v['suivi_par']]))
             ->values()->all();
     }
 
@@ -347,6 +348,7 @@ class Rappels
             ->whereHas('depart', fn ($d) => $d->whereBetween('date_depart', [$de, $a])->where('statut', '!=', VoyageDepart::ANNULE))
             ->limit(self::LIMITE)->get()
             ->map(fn (Inscription $i) => [
+                'suivi_par' => SuiviPar::id($i),
                 'source' => 'inscription', 'id' => $i->id, 'cle' => "inscription:{$i->id}", 'url' => "/inscriptions/{$i->id}",
                 'reference' => $i->reference, 'statut' => $i->statut, 'type' => 'voyage',
                 'date' => $i->depart?->date_depart?->toDateString(), 'retour' => $i->depart?->date_retour?->toDateString(),
@@ -369,6 +371,7 @@ class Rappels
                     ->filter(fn ($p) => $p['nom'] !== '')->values()->all();
 
                 return [
+                    'suivi_par' => SuiviPar::id($v),
                     'source' => 'visa', 'id' => $v->id, 'cle' => "visa:{$v->id}", 'url' => "/visas/{$v->id}",
                     'reference' => $v->reference, 'statut' => $v->statut, 'type' => 'visa',
                     'date' => $v->date_voyage?->toDateString(), 'retour' => $v->date_retour?->toDateString(),
@@ -404,6 +407,7 @@ class Rappels
         }
 
         return [
+            'suivi_par' => SuiviPar::id($r),
             'source' => 'reservation', 'id' => $r->id, 'cle' => "reservation:{$r->id}", 'url' => "/reservations/{$r->id}",
             'reference' => $r->reference, 'statut' => $r->statut, 'type' => $r->type,
             'date' => $date ? Carbon::parse($date)->toDateString() : null,
