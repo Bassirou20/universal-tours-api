@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\Produit;
 use App\Models\Reservation;
+use App\Support\TarifsPassagers;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -58,6 +59,8 @@ class UpdateReservationRequest extends FormRequest
             'passengers.*.passport' => ['nullable', 'string', 'max:80'],
             'passengers.*.sexe' => ['nullable', 'in:M,F'],
             'passengers.*.pnr' => ['nullable', 'string', 'max:50'],
+            'passengers.*.prix_achat' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'passengers.*.frais' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
 
             // Champs vol (root) - tous optionnels + NULLABLE
             'ville_depart'  => ['sometimes', 'nullable', 'string', 'max:100'],
@@ -136,6 +139,10 @@ class UpdateReservationRequest extends FormRequest
             // 1) BILLET AVION
             // -----------------------------
             if ($finalType === Reservation::TYPE_BILLET_AVION) {
+
+                if ($v->errors()->isEmpty() && TarifsPassagers::incomplets($this->all(), false)) {
+                    $v->errors()->add('passengers', TarifsPassagers::MANQUE);
+                }
 
                 if (!is_null($finalProduitId)) {
                     $v->errors()->add('produit_id', "Un billet d'avion ne doit pas être lié à un produit.");

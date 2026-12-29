@@ -21,13 +21,16 @@ class Participant extends Model
         'remarques',
         'role',
         'pnr',
+        // Tarif de ce passager sur un billet (interne) : jamais montré séparément au client
+        'prix_achat',
+        'frais',
         'produit_id',
         'reservation_id',
     ];
 
     protected $hidden = ['passeport_index'];
 
-    protected $casts = ['passeport' => Confidentiel::class];
+    protected $casts = ['passeport' => Confidentiel::class, 'prix_achat' => 'decimal:2', 'frais' => 'decimal:2'];
 
      public function produit()
     {

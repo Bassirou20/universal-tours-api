@@ -282,12 +282,13 @@ table.data tr:nth-child(even) td { background:#f8f9fc; }
   @if($passengers->count())
   <div class="section-title">Passagers ({{ $passengers->count() }})</div>
   <table class="data">
-    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Sexe</th></tr></thead>
+    <thead><tr><th>#</th><th>Nom</th><th>Prénom</th><th>Sexe</th>@if(!empty($prixPassagers))<th style="text-align:right">Prix{{ (float) $reservation->montant_tva > 0 ? ' hors TVA' : '' }}</th>@endif</tr></thead>
     <tbody>
       @foreach($passengers as $i => $p)
       <tr>
         <td>{{ $i+1 }}</td><td>{{ $p->nom ?? '—' }}</td><td>{{ $p->prenom ?? '—' }}</td>
         <td>{{ $p->sexe ?? '—' }}</td>
+        @if(!empty($prixPassagers))<td style="text-align:right">{{ isset($prixPassagers[$p->id]) ? number_format($prixPassagers[$p->id], 0, ',', ' ') . ' FCFA' : '—' }}</td>@endif
       </tr>
       @endforeach
     </tbody>

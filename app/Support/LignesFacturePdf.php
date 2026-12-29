@@ -8,8 +8,8 @@ use Illuminate\Support\Collection;
 
 /**
  * Lignes du tableau de la facture PDF : la prestation en titre, son détail, puis les voyageurs.
- * Un prix par voyageur seulement quand il est sûr (même prix pour tous, aucun enfant) ;
- * sinon le prix reste sur la ligne de la prestation. Jamais de prix d'achat, de frais ni de passeport.
+ * Un prix par voyageur quand chacun a son tarif sur le billet, ou quand il est sûr (même prix
+ * pour tous, aucun enfant) ; sinon le prix reste sur la ligne de la prestation. Jamais de prix d'achat, de frais ni de passeport.
  *
  * Chaque ligne : ref, texte, sous (détail en clair), gras, pu, qte, montant, tva (null = case vide).
  */
@@ -31,8 +31,14 @@ class LignesFacturePdf
             $d = $f->dossier;
             $titre = self::ligne($d?->reference ?: $f->numero, 'Dossier' . ($d?->titre ? ' : ' . $d->titre : ''), null, true);
 
-            return array_merge([$titre], $lignesDossier->map(fn ($l) => self::ligne($l['reference'], $l['libelle'], null, true,
-                $l['montant'] - ($l['tva'] ?? 0), 1, $l['montant'] - ($l['tva'] ?? 0), $tva > 0 ? (float) ($l['tva'] ?? 0) : null))->all());
+            return array_merge([$titre], $lignesDossier->flatMap(function ($l) use ($tva) {
+                $horsTva = $l['montant'] - ($l['tva'] ?? 0);
+                $passagers = $l['passagers'] ?? [];
+                $case = $tva > 0 ? (float) ($l['tva'] ?? 0) : null;
+
+                return $passagers ? [self::ligne($l['reference'], $l['libelle'], null, true, null, null, null, $case), ...self::parPassager($passagers)]
+                    : [self::ligne($l['reference'], $l['libelle'], null, true, $horsTva, 1, $horsTva, $case)];
+            })->all());
         }
 
         $penalite = ($f->nature ?? Facture::DOSSIER) === Facture::PENALITE;
@@ -56,6 +62,12 @@ class LignesFacturePdf
             }
 
             return $lignes;
+        }
+
+        // Billets à des tarifs différents : le prix de chaque passager à côté de son nom
+        $tarifs = ! $penalite && $f->reservation ? TarifsPassagers::prix($f->reservation, $base) : null;
+        if ($tarifs) {
+            return [self::ligne($ref, $titre, $detail, true, null, null, null, $tvaCase), ...self::parPassager(self::passagers($f->reservation, $tarifs))];
         }
 
         $n = count($personnes);
@@ -197,6 +209,22 @@ class LignesFacturePdf
         $f = $fin ? \Carbon\Carbon::parse($fin)->format('d/m/Y') : null;
 
         return $f && $f !== $d ? "du {$d} au {$f}" : "le {$d}";
+    }
+
+    /** Passagers d'un billet avec leur prix ; le PNR de chacun seulement quand ils diffèrent. */
+    public static function passagers(Reservation $r, array $prix): array
+    {
+        $pnr = fn ($p) => mb_strtoupper(trim((string) $p->pnr));
+        $gens = $r->participants->where('role', 'passenger')->sortBy('id');
+        $chacun = $gens->map($pnr)->filter()->unique()->count() > 1;
+
+        return $gens->map(fn ($p) => ['nom' => self::nom($p->prenom, $p->nom) . ($chacun && $pnr($p) !== '' ? ', PNR ' . $pnr($p) : ''),
+            'prix' => $prix[$p->id]])->values()->all();
+    }
+
+    private static function parPassager(array $passagers): array
+    {
+        return array_map(fn ($p) => self::ligne(null, '- ' . $p['nom'], null, true, $p['prix'], 1, $p['prix']), $passagers);
     }
 
     /** « Kadiatou MARA » */

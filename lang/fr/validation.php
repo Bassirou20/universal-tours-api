@@ -215,7 +215,7 @@ return [
         'passport' => 'Numéro de passeport', 'password' => 'Mot de passe', 'password_confirmation' => 'Confirmation du mot de passe',
         'pax_payants' => 'Nombre de personnes qui paient', 'pays' => 'Pays', 'pays_destination' => 'Pays de destination', 'penalite' => 'Pénalité',
         'pension' => 'Pension', 'per_page' => 'Lignes par page', 'personnes' => 'Personnes', 'phone' => 'Téléphone', 'photo' => 'Photo',
-        'pieces' => 'Pièces', 'places' => 'Places', 'plan' => 'Formule', 'pnr' => 'PNR', 'prefix' => 'Préfixe des références',
+        'pieces' => 'Pièces', 'places' => 'Places', 'plan' => 'Formule', 'pnr' => 'PNR', 'prix_achat' => "Prix d'achat", 'client_prix_achat' => "Prix d'achat du client", 'client_frais' => 'Frais du client', 'prefix' => 'Préfixe des références',
         'premier_depart' => 'Premier départ', 'prenom' => 'Prénom', 'prestation' => 'Prestation', 'primary_color' => 'Couleur', 'prix' => 'Prix',
         'prix_adulte' => 'Prix adulte', 'prix_base' => 'Prix de base', 'prix_enfant' => 'Prix enfant', 'prix_impose' => 'Prix imposé',
         'produit_id' => 'Produit', 'profession' => 'Profession', 'profil' => 'Profil', 'programme' => 'Programme', 'quantite' => 'Quantité',

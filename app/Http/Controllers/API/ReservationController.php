@@ -26,6 +26,7 @@ use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Str;
 use App\Support\NomDocument;
+use App\Support\TarifsPassagers;
 
 
 class ReservationController extends Controller
@@ -141,6 +142,11 @@ class ReservationController extends Controller
         // A) BILLET AVION (1 réservation = 1 passager)
         // A) BILLET AVION (1 réservation = 1 passager)
        if ($type === Reservation::TYPE_BILLET_AVION) {
+            // Un tarif par passager : la vente est leur somme
+            if ($totaux = TarifsPassagers::totaux($data, true)) {
+                [$montantSousTotal, $montantTaxes, $montantTotal] = array_values($totaux);
+            }
+
             $reservation = Reservation::create([
                 'client_id' => $client->id,
                 'type' => Reservation::TYPE_BILLET_AVION,
@@ -176,6 +182,7 @@ class ReservationController extends Controller
                         'prenom' => $client->prenom,
                         'role' => 'passenger',
                         'pnr' => self::pnrPropre($data['client_pnr'] ?? null),
+                        ...TarifsPassagers::colonnes($data['client_prix_achat'] ?? null, $data['client_frais'] ?? null),
                     ])
                 );
             }
@@ -203,6 +210,7 @@ class ReservationController extends Controller
                         'sexe' => $p['sexe'] ?? null,
                         'role' => 'passenger',
                         'pnr' => self::pnrPropre($p['pnr'] ?? null),
+                        ...TarifsPassagers::colonnes($p['prix_achat'] ?? null, $p['frais'] ?? null),
                     ])
                 );
             }
@@ -910,7 +918,12 @@ if (in_array($finalType, [Reservation::TYPE_BILLET_AVION, Reservation::TYPE_EVIS
             'sexe' => $p['sexe'] ?? null,
             'role' => 'passenger',
             'pnr' => self::pnrPropre($p['pnr'] ?? null),
+            ...TarifsPassagers::colonnes($p['prix_achat'] ?? null, $p['frais'] ?? null),
         ]);
+    }
+    // Un tarif par passager : la vente est leur somme
+    if ($finalType === Reservation::TYPE_BILLET_AVION && ($totaux = TarifsPassagers::totaux($data, false))) {
+        $data = array_merge($data, $totaux);
     }
     if ($finalType === Reservation::TYPE_BILLET_AVION) {
         self::resumerPnr($reservation, ! $pnrDuVolEnvoye);
@@ -1280,6 +1293,7 @@ public function devisPdf(Reservation $reservation)
     $pdf = Pdf::loadView('devis', [
         'reservation'  => $reservation,
         'devis'        => $devis,
+        'prixPassagers' => TarifsPassagers::prix($reservation),
         'montant_total' => $montantTotal,
         'pay'          => $pay,
         'logoPath'     => $logoPath,

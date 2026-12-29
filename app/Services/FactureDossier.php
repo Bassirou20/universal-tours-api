@@ -12,6 +12,8 @@ use App\Models\Paiement;
 use App\Models\Reservation;
 use App\Observers\PaiementObserver;
 use App\Support\FactureFilters;
+use App\Support\LignesFacturePdf;
+use App\Support\TarifsPassagers;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -385,7 +387,7 @@ class FactureDossier
     public static function lignes(Facture $g): Collection
     {
         return Facture::where('groupe_id', $g->id)
-            ->with(['reservation.flightDetails', 'reservation.hotelDetails', 'reservation.carDetails', 'reservation.assuranceDetails',
+            ->with(['reservation.participants', 'reservation.flightDetails', 'reservation.hotelDetails', 'reservation.carDetails', 'reservation.assuranceDetails',
                 'reservation.produit', 'reservation.forfait', 'demandeVisa.demandeurs', 'inscription.depart.voyage', 'paiements'])
             ->orderBy('date_facture')->orderBy('id')->get()
             ->map(function (Facture $f) {
@@ -397,6 +399,9 @@ class FactureDossier
                     'facture_id' => $f->id, 'type' => $type, 'id' => $id, 'reference' => $reference, 'libelle' => $libelle, 'lien' => $lien,
                     'penalite' => $f->nature === Facture::PENALITE, 'annulee' => $f->statut === 'annule',
                     'montant' => round((float) $f->montant_total, 2), 'tva' => round((float) $f->montant_tva, 2), 'paye' => $paye,
+                    // Billets à des tarifs différents : le prix de chacun (jamais l'achat ni les frais)
+                    'passagers' => $f->nature !== Facture::PENALITE && $f->reservation
+                        && ($prix = TarifsPassagers::prix($f->reservation, (float) $f->montant_total - (float) $f->montant_tva)) ? LignesFacturePdf::passagers($f->reservation, $prix) : [],
                     'reste' => $inactive ? 0.0 : round(max(0, (float) $f->montant_total - $paye), 2),
                 ];
             });

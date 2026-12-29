@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\Produit;
 use App\Models\Reservation;
+use App\Support\TarifsPassagers;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreReservationRequest extends FormRequest
@@ -80,6 +81,11 @@ class StoreReservationRequest extends FormRequest
             // Un PNR par passager (le client qui voyage a le sien dans client_pnr)
             'passengers.*.pnr' => ['nullable', 'string', 'max:50'],
             'client_pnr' => ['nullable', 'string', 'max:50'],
+            // Un tarif par passager (facultatif) : les montants de la vente sont alors leur somme
+            'passengers.*.prix_achat' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'passengers.*.frais' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'client_prix_achat' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'client_frais' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
 
 
             /* ================= BILLET AVION : détails vol ================= */
@@ -136,6 +142,10 @@ class StoreReservationRequest extends FormRequest
         $type = $this->input('type');
         $nb = (int) $this->input('nombre_personnes', 1);
         $participants = $this->input('participants', []);
+
+        if ($type === Reservation::TYPE_BILLET_AVION && $v->errors()->isEmpty() && TarifsPassagers::incomplets($this->all(), true)) {
+            $v->errors()->add('passengers', TarifsPassagers::MANQUE);
+        }
 
         /* -------------------------------------------------
          | 1) Client requis : client_id OU client[]
