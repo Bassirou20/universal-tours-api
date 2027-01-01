@@ -60,6 +60,33 @@ class SignupSecurityTest extends TestCase
         ], $overrides);
     }
 
+    /** @return array<string, array{string, string}> nom de l'agence, début attendu de ses références */
+    public static function nomsAgence(): array
+    {
+        return [
+            'accent au début'   => ['Élite Voyages', 'EV'],
+            'chiffres au début' => ['221 Travel', 'TR'],
+            'signe au milieu'   => ['Diop & Fils', 'DF'],
+            'signe au début'    => ['« Téranga » Tours', 'TT'],
+            'tiret isolé'       => ['Sahel - Voyages Dakar', 'SV'],
+            'apostrophe'        => ["L'Évasion", 'LE'],
+            'chiffres seulement' => ['1001', 'AG'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    #[\PHPUnit\Framework\Attributes\DataProvider('nomsAgence')]
+    public function an_agency_can_sign_up_whatever_its_name_starts_with(string $nom, string $debut): void
+    {
+        $payload = $this->validPayload(['agency_name' => $nom]);
+
+        $this->postJson('/api/signup', $payload)->assertStatus(201);
+
+        $prefixe = User::withoutGlobalScopes()->where('email', $payload['owner_email'])->firstOrFail()->agency->ref_prefix;
+        $this->assertMatchesRegularExpression('/^[A-Z][A-Z0-9]{2}$/', $prefixe);
+        $this->assertStringStartsWith($debut, $prefixe);
+    }
+
     #[\PHPUnit\Framework\Attributes\Test]
     public function signup_ne_fuite_pas_le_token_de_verification_email(): void
     {

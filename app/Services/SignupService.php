@@ -192,9 +192,10 @@ class SignupService
      */
     private function generateUniquePrefix(string $name): string
     {
-        // Nettoyer et splitter
-        $words = preg_split('/[\s\-_]+/', strtoupper($name));
-        $words = array_filter($words, fn($w) => preg_match('/^[A-Z]/', $w));
+        // Les mots du nom, sans accents ni signes : « Élite Voyages » → ELITE, VOYAGES ;
+        // « Diop & Fils » → DIOP, FILS ; « 221 Travel » → TRAVEL
+        preg_match_all('/[A-Z][A-Z0-9]*/', strtoupper(Str::ascii($name)), $trouves);
+        $words = $trouves[0];
 
         $candidate = '';
         if (count($words) >= 3) {

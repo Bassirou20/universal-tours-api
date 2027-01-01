@@ -21,6 +21,8 @@ class ProfilComptable
         'reservations/{reservation}/encaisser', 'reservations/{reservation}/factures',
         // Pénalité facturée au client, et son annulation
         'reservations/{reservation}/penalize', 'penalites/*',
+        // Prix d'achat d'une vente (jamais son prix de vente), clôture d'un mois
+        'reservations/{reservation}/prix-achat', 'demandes-visa/{demande}/prix-achat', 'clotures', 'clotures/*',
         'demandes-visa/{demande}/encaisser', 'inscriptions/{inscription}/encaisser',
         'dossiers/{dossier}/facture',
         // Envoyer au client sa facture ou son reçu

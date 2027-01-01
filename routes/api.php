@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 
 use App\Http\Controllers\API\AuthController;
 use App\Http\Controllers\API\ClientController;
+use App\Http\Controllers\API\ComptabiliteController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\API\DepenseController;
 use App\Http\Controllers\API\ProduitController;
@@ -283,6 +284,18 @@ Route::middleware(['auth:sanctum', 'tenant', 'mdp.definitif', 'subscription', 'v
         Route::get('rapports/etat-ventes', [\App\Http\Controllers\API\RapportController::class, 'etatVentes']);
         // Chiffre d'affaires mois par mois, et année par année
         Route::get('rapports/chiffre-affaires', [\App\Http\Controllers\API\RapportController::class, 'chiffreAffaires']);
+        // Compte de résultat, par mois et par année
+        Route::get('rapports/compte-resultat', [ComptabiliteController::class, 'compteResultat']);
+        Route::get('rapports/compte-resultat/excel', [ComptabiliteController::class, 'compteResultatExcel']);
+        Route::get('rapports/compte-resultat/pdf', [ComptabiliteController::class, 'compteResultatPdf']);
+        // Prix d'achat complété après coup : le prix payé par le client ne change pas
+        Route::get('rapports/prix-achat', [ComptabiliteController::class, 'ventesSansPrixAchat']);
+        Route::patch('reservations/{reservation}/prix-achat', [ComptabiliteController::class, 'prixAchatReservation']);
+        Route::patch('demandes-visa/{demande}/prix-achat', [ComptabiliteController::class, 'prixAchatVisa']);
+        // Clôture d'un mois ; sa réouverture est réservée aux responsables (contrôlée dans le contrôleur)
+        Route::post('clotures', [ComptabiliteController::class, 'cloturer']);
+        Route::get('clotures/{mois}', [ComptabiliteController::class, 'avantCloture']);
+        Route::post('clotures/{mois}/rouvrir', [ComptabiliteController::class, 'rouvrir']);
     });
     // Modifier un fournisseur (nom, type) sans quitter la vente : tous les membres, comme la page Fournisseurs
     Route::patch('reservations/fournisseurs/{fournisseur}', [ReservationController::class, 'modifierFournisseur']);

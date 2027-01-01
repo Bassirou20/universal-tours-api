@@ -244,6 +244,7 @@ class ImportVentes
     {
         $lignes = array_map(fn ($l) => $l + ['tel' => '', 'depart' => null, 'type_inconnu' => null, 'indication' => null], $lignes);
         $connues = $this->ventesConnues();
+        $clos = Clotures::moisClos($agenceId);
         $visas = null;
         $trouvees = [];
         $cles = array_map(fn ($l) => self::cle($l['pnr'], $l['date'], self::cleNom($l['benef'])), $lignes);
@@ -264,6 +265,12 @@ class ImportVentes
         }
         foreach ($lignes as $k => $l) {
             $existante = $trouvees[$k] ?? null;
+            // Un mois clôturé ne reçoit ni nouvelle vente ni correction par un fichier
+            if ($l['date'] && in_array($m = substr($l['date'], 0, 7), $clos, true)
+                && (! $existante || (! $existante->trashed() && $l['total'] && abs((float) $existante->montant_total - $l['total']) >= 1))) {
+                $this->aVerifier($l, 'le mois ' . Clotures::de($m) . ' est clôturé : un responsable peut le rouvrir');
+                continue;
+            }
             if (! $l['date'] || ! $l['total'] || $l['total'] < self::MINIMUM) {
                 if (! $existante) {
                     $this->aVerifier($l, ! $l['date'] ? 'date illisible' : 'montant absent ou trop petit (' . ($l['total'] ?? 'vide') . ')');

@@ -1389,13 +1389,13 @@ private function tracerPenalite(Reservation $reservation, string $type, float $m
 
 /**
  * DELETE /penalites/{penalite}
- * Retire une pénalité et annule sa facture si elle n'est pas payée (responsables).
+ * Retire une pénalité et annule sa facture si elle n'est pas payée (responsables et comptable).
  */
 public function penaliteDestroy(Request $request, \App\Models\ReservationPenalite $penalite)
 {
     $user = $request->user();
-    if (!$user || !in_array(strtolower((string) $user->role), ['admin', 'owner', 'super_admin'], true)) {
-        return response()->json(['message' => 'Action réservée aux responsables.'], 403);
+    if (!$user || !in_array(strtolower((string) $user->role), \App\Models\User::ROLES_FINANCES, true)) {
+        return response()->json(['message' => 'Retirer une pénalité est réservé aux responsables et au comptable.'], 403);
     }
     if ($penalite->reservation?->statut === Reservation::STATUT_ANNULE) {
         return response()->json(['message' => "Cette pénalité fait partie d'une annulation : elle ne se retire pas."], 422);

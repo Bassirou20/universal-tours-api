@@ -46,14 +46,18 @@ GOOGLE_CLIENT_ID=              # connexion et inscription avec Google (voir plus
 
 ## Connexion avec Google
 
-1. Sur https://console.cloud.google.com : créer un projet, puis « API et services » > « Écran de
-   consentement OAuth » (type Externe, nom Hironda, email d'assistance, logo facultatif). Les
-   seules informations demandées sont l'email et le profil : aucune validation Google n'est
-   nécessaire pour ces deux-là.
-2. « Identifiants » > « Créer des identifiants » > « ID client OAuth » > type **Application Web**.
-   Dans « Origines JavaScript autorisées », ajouter l'adresse exacte du site :
-   `https://app.votre-domaine.com` (et `http://localhost:5173` + `http://localhost` pour travailler
-   en local). Aucune « URI de redirection » n'est nécessaire.
+1. Sur https://console.cloud.google.com : créer un projet « Hironda », puis ouvrir « Google Auth
+   Platform » et « Commencer ». Nom de l'application : Hironda ; e-mail d'assistance ; audience
+   **Externe** (ni « Interne » ni « Personnel » : ces choix ferment la porte aux agences). Dans
+   « Branding », ajouter le domaine `hironda.com`, la page d'accueil `https://hironda.com` et la
+   politique `https://hironda.com/confidentialite`. Seuls l'e-mail et le profil sont demandés.
+   Puis, dans « Audience », **publier l'application** : tant qu'elle reste « En test », seules
+   les adresses inscrites à la main sur la liste peuvent se connecter.
+2. « Clients » > « Créer un client » > type **Application Web**. Dans « Origines JavaScript
+   autorisées », ajouter l'adresse exacte du site, sans rien après : `https://hironda.com` et
+   `https://front-universaltours.vercel.app` (et `http://localhost:5173` + `http://localhost` pour
+   travailler en local). Aucune « URI de redirection » n'est nécessaire, et le « code secret »
+   que Google affiche ne sert pas ici : ne le copier nulle part.
 3. Copier l'ID client (`….apps.googleusercontent.com`) **aux deux endroits** :
    - API : `GOOGLE_CLIENT_ID=` dans `.env`, puis `php artisan config:cache` ;
    - site : `VITE_GOOGLE_CLIENT_ID=` dans Vercel (ou `.env.local` en local), puis recompiler.

@@ -63,6 +63,7 @@ class DemandeVisa extends Model
         'montant_total'     => 'float',
         'tva_taux'          => 'float',
         'montant_tva'       => 'float',
+        'achat_confirme_le' => 'datetime',
     ];
 
     protected static function booted(): void

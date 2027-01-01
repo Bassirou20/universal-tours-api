@@ -32,6 +32,15 @@ class AppServiceProvider extends ServiceProvider
         // TVA à reverser des demandes de visa (celle des réservations suit ReservationDepenseObserver)
         \App\Models\DemandeVisa::observe(\App\Observers\DemandeVisaTvaObserver::class);
 
+        // Mois clôturé : plus rien n'y change ses comptes
+        foreach ([Reservation::class, \App\Models\DemandeVisa::class, \App\Models\Inscription::class, Paiement::class, \App\Models\Depense::class, \App\Models\Facture::class] as $modele) {
+            foreach (['saving', 'deleting', 'restoring'] as $evenement) {
+                if ($evenement !== 'restoring' || method_exists($modele, 'restoring')) {
+                    $modele::{$evenement}([\App\Observers\ClotureObserver::class, $evenement]);
+                }
+            }
+        }
+
         // Les ressources renvoient l'objet « à plat », sans clé d'enveloppe
         // "data" pour une ressource unique. Cela préserve le contrat de sortie
         // historique du frontend (ex. `api.post('/clients')` lit directement

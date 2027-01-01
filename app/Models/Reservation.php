@@ -89,7 +89,11 @@ class Reservation extends Model
         'montant_tva'        => 'decimal:2',
         'date_depart'        => 'date',
         'date_arrivee'       => 'date',
+        'achat_confirme_le'  => 'datetime',
     ];
+
+    /** Vrai pendant que l'on complète son prix d'achat : le prix du client ne bouge pas (App\Services\PrixAchat). */
+    public bool $prixConserve = false;
 
     public function getTypeLabelAttribute(): string
     {
@@ -118,6 +122,11 @@ class Reservation extends Model
                 $r->tva_taux = Tva::tauxAgence($r->agency_id ?: Tenant::id());
             }
             $r->appliquerTva();
+            // Nouveau prix sans aucun frais : le prix d'achat confirmé avant ne vaut plus
+            if ($r->exists && ! $r->prixConserve && $r->achat_confirme_le && (float) $r->montant_taxes <= 0
+                && $r->isDirty(['montant_total', 'montant_sous_total', 'montant_taxes'])) {
+                $r->achat_confirme_le = null;
+            }
         });
 
         // Fallback : génère une référence si aucune n'a été définie à la création.
@@ -141,13 +150,22 @@ class Reservation extends Model
     public function appliquerTva(): void
     {
         $taux = (float) ($this->tva_taux ?? 0);
-        if ($taux <= 0 || ($this->exists && ! $this->isDirty(['montant_total', 'montant_sous_total', 'montant_taxes', 'tva_taux']))) {
+        if ($this->prixConserve || $taux <= 0 || ($this->exists && ! $this->isDirty(['montant_total', 'montant_sous_total', 'montant_taxes', 'tva_taux']))) {
             return;
         }
         $frais = (float) $this->montant_taxes;
         $ht = ! $this->exists || $this->isDirty('montant_total')
             ? (float) $this->montant_total
             : (float) $this->montant_sous_total + $frais;
+        // Mêmes frais et même hors-taxe qu'avant : rien n'a changé, la TVA arrondie au franc non plus
+        if ($this->exists && ! $this->isDirty('tva_taux') && abs($frais - (float) $this->getOriginal('montant_taxes')) < 0.01
+            && abs($ht - (float) $this->getOriginal('montant_total') + (float) $this->getOriginal('montant_tva')) < 0.01) {
+            $this->montant_sous_total = $this->getOriginal('montant_sous_total');
+            $this->montant_tva = $this->getOriginal('montant_tva');
+            $this->montant_total = $this->getOriginal('montant_total');
+
+            return;
+        }
         $this->montant_sous_total = round(max(0, $ht - $frais), 2);
         $this->montant_tva = Tva::sur($frais, $taux);
         $this->montant_total = round($ht + (float) $this->montant_tva, 2);

@@ -55,8 +55,8 @@ class VentesDuMois
         $entre = [$debut->copy()->startOfDay(), $fin->copy()->endOfDay()];
         $mois = "DATE_FORMAT(created_at, '%Y-%m')";
         // Comme deResa() : sans frais ni prix d'achat distinct du prix de vente, la marge n'est pas connue
-        $inconnue = '(COALESCE(montant_taxes, 0) <= 0 AND (COALESCE(montant_sous_total, 0) <= 0'
-            . ' OR ABS(COALESCE(montant_sous_total, 0) - COALESCE(montant_total, 0)) < 1))';
+        $inconnue = PrixAchat::SQL_INCONNU;
+        $visaInconnu = PrixAchat::SQL_VISA_INCONNU;
 
         $requetes = [
             Reservation::query()->where('statut', Reservation::STATUT_CONFIRME)->whereBetween('created_at', $entre)
@@ -68,7 +68,8 @@ class VentesDuMois
                 ->leftJoinSub(\Illuminate\Support\Facades\DB::table('demandes_visa_demandeurs')->selectRaw('demande_visa_id, COUNT(*) as nb')->groupBy('demande_visa_id'),
                     'dvd', 'dvd.demande_visa_id', '=', 'demandes_visa.id')
                 ->selectRaw("DATE_FORMAT(demandes_visa.created_at, '%Y-%m') as mois, COUNT(*) as n, COALESCE(SUM(demandes_visa.montant_total), 0) as chiffre,"
-                    . ' COALESCE(SUM(COALESCE(demandes_visa.frais_service, 0) * GREATEST(1, COALESCE(dvd.nb, 0))), 0) as marge, 0 as sans_marge'),
+                    . ' COALESCE(SUM(COALESCE(demandes_visa.frais_service, 0) * GREATEST(1, COALESCE(dvd.nb, 0))), 0) as marge,'
+                    . " COALESCE(SUM(CASE WHEN $visaInconnu THEN 1 ELSE 0 END), 0) as sans_marge"),
             // Voyage : la marge d'une inscription n'est pas connue
             Inscription::query()->where('statut', Inscription::INSCRIT)->whereBetween('created_at', $entre)
                 ->selectRaw("$mois as mois, COUNT(*) as n, COALESCE(SUM(montant_du), 0) as chiffre, 0 as marge, COUNT(*) as sans_marge"),
@@ -133,7 +134,7 @@ class VentesDuMois
         return self::ligne($r->created_at, $r->reference, self::TYPES[$r->type] ?? $r->type, $r->client, $gens, $libelle,
             $v?->pnr, $achat, $frais, (float) $r->montant_total, $r->factures,
             // Sans frais ni prix d'achat distinct (hôtel, voiture saisis au seul prix de vente), la marge n'est pas connue
-            $frais <= 0 && ($achat <= 0 || abs($achat - (float) $r->montant_total) < 1), $r->created_by, (float) $r->montant_tva);
+            PrixAchat::inconnu($r), $r->created_by, (float) $r->montant_tva);
     }
 
     private static function deVisa(DemandeVisa $d): array
@@ -141,7 +142,7 @@ class VentesDuMois
         $n = max(1, $d->demandeurs->count());
 
         return self::ligne($d->created_at, $d->reference, 'Visa', $d->client, $d->demandeurs->sortBy('position')->map(fn ($p) => self::nom($p))->filter()->values(),
-            'Visa ' . $d->pays_destination, null, (float) $d->frais_consulaires * $n, (float) $d->frais_service * $n, (float) $d->montant_total, $d->factures, false, $d->created_by, (float) $d->montant_tva);
+            'Visa ' . $d->pays_destination, null, (float) $d->frais_consulaires * $n, (float) $d->frais_service * $n, (float) $d->montant_total, $d->factures, PrixAchat::visaInconnu($d), $d->created_by, (float) $d->montant_tva);
     }
 
     private static function deInscription(Inscription $i): array

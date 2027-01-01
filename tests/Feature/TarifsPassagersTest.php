@@ -143,6 +143,38 @@ class TarifsPassagersTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function an_already_recorded_and_paid_ticket_can_get_one_fare_per_passenger(): void
+    {
+        // Ancien billet : un seul prix pour deux passagers, entièrement payé
+        $id = $this->postJson('/api/reservations', ['type' => 'billet_avion', 'client_id' => $this->c->id, 'nombre_personnes' => 2,
+            'montant_sous_total' => 400000, 'montant_taxes' => 20000, 'montant_total' => 420000, 'flight_details' => ['ville_depart' => 'Dakar', 'ville_arrivee' => 'Tunis'],
+            'passenger_is_client' => true, 'client_pnr' => 'AAA111', 'passengers' => [['nom' => 'Sy', 'pnr' => 'BBB222']]])->assertCreated()->json('id');
+        $this->postJson("/api/factures/{$this->facture($id)->id}/paiements", ['montant' => 420000, 'mode_paiement' => 'especes'])->assertSuccessful();
+        $this->assertSame('paye_totalement', $this->facture($id)->statut);
+        $gens = fn (array $a, array $b) => ['type' => 'billet_avion', 'nombre_personnes' => 2, 'passengers' => [
+            ['nom' => 'Diop', 'prenom' => 'Awa', 'pnr' => 'AAA111', 'prix_achat' => $a[0], 'frais' => $a[1]], ['nom' => 'Sy', 'pnr' => 'BBB222', 'prix_achat' => $b[0], 'frais' => $b[1]]]];
+        $tarifs = fn () => Participant::withoutGlobalScopes()->whereNull('deleted_at')->where('reservation_id', $id)->orderBy('id')->get()->map(fn ($p) => [$p->nom, $p->pnr, $p->prix_achat])->all();
+
+        // Même total, réparti : la facture reste soldée et donne le prix de chacun
+        $this->putJson("/api/reservations/{$id}", $gens([250000, 12000], [150000, 8000]))->assertOk();
+        $f = $this->facture($id);
+        $this->assertSame(['paye_totalement', 420000.0], [$f->statut, (float) $f->montant_total]);
+        $this->assertSame([null, 262000.0, 158000.0], array_column($this->lignes($f), 'montant'));
+
+        // Sous ce qui est déjà payé : refusé, et les passagers gardent leurs tarifs
+        $avant = $tarifs();
+        $this->putJson("/api/reservations/{$id}", $gens([100000, 0], [100000, 0]))->assertStatus(422);
+        $this->assertSame($avant, $tarifs());
+
+        // Un tarif corrigé à la hausse : la facture suit, et le reste à payer apparaît
+        $this->putJson("/api/reservations/{$id}", $gens([260000, 12000], [150000, 8000]))->assertOk();
+        $f = $this->facture($id);
+        $this->assertSame(['paye_partiellement', 430000.0], [$f->statut, (float) $f->montant_total]);
+        $this->assertSame([['Diop', 'AAA111', '260000.00'], ['Sy', 'BBB222', '150000.00']], $tarifs());
+        $this->assertSame(410000.0, (float) Depense::withoutGlobalScopes()->where('reservation_id', $id)->sum('montant'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function fares_that_no_longer_match_the_sale_are_not_printed(): void
     {
         $id = $this->postJson('/api/reservations', $this->corps())->assertCreated()->json('id');

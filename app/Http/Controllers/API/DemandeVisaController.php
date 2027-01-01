@@ -478,6 +478,10 @@ class DemandeVisaController extends Controller
     private function refreshMontant(DemandeVisa $demande): void
     {
         $nb = $demande->demandeurs()->count();
+        // TVA arrondie au franc : un franc d'écart n'est pas un nouveau prix (voir PrixAchat)
+        if ((float) $demande->tva_taux > 0 && $demande->montant_total !== null && abs($demande->montantCalcule($nb) - (float) $demande->montant_total) <= 1) {
+            return;
+        }
         $demande->forceFill(['montant_tva' => $demande->montantTva($nb), 'montant_total' => $demande->montantCalcule($nb)])->save();
     }
 
